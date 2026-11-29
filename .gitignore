@@ -76,3 +76,11 @@ node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Training audio and generated outputs
+training/training_lecture_audios/
+training/test_lecture_audios/
+training/test_predictions.csv
+fake_lecture_features.csv
+
+!prediction/model.joblib

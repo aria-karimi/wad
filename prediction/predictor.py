@@ -1,5 +1,5 @@
-#Predicts Attention with trained kmeans model
-# python -m prediction.run <-- to run
+
+# Used by LectureAnalyzer; trained with: python -m training.run.
 from pathlib import Path
 import pandas as pd
 import joblib
@@ -7,30 +7,24 @@ import numpy as np
 from shared.contracts import AttentionPrediction
 
 class AttentionPredictor:
-    
-    # attention levels for lecture windows using a trained KMeans model.
-
+    """Attention levels for lecture windows, using a trained k-means model."""
 
     def __init__(self):
-        self.featureColumns: list[str] = [] #coloumn names to train the model
-        self.scaler = None #scaler to scale the features
-        self.model=None #trained kmeans model
-        self.levelByCluster: dict[int, float] = {} #mapping of cluster to attention level
+        self.featureColumns: list[str] = []          # columns the model was trained on, in this order
+        self.scaler = None                           # the StandardScaler fitted during training
+        self.model = None                            # the trained KMeans
+        self.levelByCluster: dict[int, float] = {}   # cluster number -> attention level
 
     def loadModel(self, modelPath: str | Path) -> None:
-        #load everthing from train.py
+        """Load everything training/train.py saved."""
         modelData = joblib.load(modelPath)
         self.featureColumns = modelData["featureColumns"]
         self.scaler = modelData["scaler"]
         self.model = modelData["kmeans"]
         self.levelByCluster = modelData["levelByCluster"]
 
-
-    
     def predict(self, features: pd.DataFrame) -> list[AttentionPrediction]:
-       
-            # Predicts attention levels for the given feature table. window by window
-            # Windows with missing features get NaN.
+        """One AttentionPrediction per window. Windows with missing features get NaN."""
         if self.model is None:
             raise RuntimeError("Model not loaded. Call loadModel() first.")
 
@@ -38,13 +32,13 @@ class AttentionPredictor:
         if missingFeatures:
             raise ValueError(f"Missing required features: {missingFeatures}")
 
-        featureValues = features[self.featureColumns]
-        usableFeatures = featureValues.notna().all(axis=1)  # Drop rows with any NaN values
-        
-        levels = pd.Series(np.nan, index=features.index)  # NaN = no data, by default
+        featureValues = features[self.featureColumns]           # only the model's columns, in training order
+        usableFeatures = featureValues.notna().all(axis=1)      # True for windows with no missing features
+
+        levels = pd.Series(np.nan, index=features.index)        # NaN = no data, by default
         if usableFeatures.any():
             clusterLabels = self.model.predict(self.scaler.transform(featureValues[usableFeatures]))
-            levels[usableFeatures] = [self.levelByCluster[label] for label in clusterLabels]
+            levels[usableFeatures] = [self.levelByCluster[int(label)] for label in clusterLabels]
 
         return [
             AttentionPrediction(

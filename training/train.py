@@ -14,15 +14,21 @@ LEVELS = [0.0, 0.5, 1.0]  # Low Medium High
 
 # +1: a higher value means MORE attention
 # -1: a higher value means LESS attention
-
-# DONT FORGET TO UPDATE THIS WHEN YOU ADD NEW FEATURES
-FEATURE_DIRECTIONS = { #for the prototype, we assume all features are equally important with different directions 
+FEATURE_DIRECTIONS = {
+    # Oğuz
     "pitchVariation": +1,          # lively voice
-    "pauseRatio": +1,              # pauses give time to process
+    "loudnessVariation": +1,       # varied loudness keeps listeners engaged
+    "pauseCount": +1,              # pauses give time to process
+    # Aria (linguistic)
+    "questionCount": +1,           # questions engage listeners
     "speakingPace": -1,            # very fast speech is harder to follow
     "averageSentenceLength": -1,   # long sentences are harder to follow
     "lexicalDensity": -1,          # dense content is harder to follow
+    "lexicalNovelty": -1,          # many new terms at once increase load
+    "fillerTokenCount": -1,        # many "uh/um" make delivery less fluent
+    # Left out on purpose because i dont know their directions: nonSpeechFraction, semanticShift
 }
+
 
 def trainModel(tables: list[pd.DataFrame], modelPath: str | Path ) -> None:
     # combine all feature tables to a DataFrame
