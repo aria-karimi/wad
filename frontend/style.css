@@ -87,6 +87,7 @@ h1 {
 .feature {
 	font-size: 14px;
 	margin-left: 10px;
+	cursor: pointer;                /* not in slides: mouse turns into a hand over clickable items */
 }
 
 .selected {
@@ -100,6 +101,22 @@ h1 {
 
 #transcript {
 	height: 560px;
+}
+
+.line {
+	font-size: 13px;
+	font-weight: bold;
+	line-height: 26px;              /* not in slides: space between lines, so the time badge does not overlap */
+}
+
+.time {
+	background-color: #A9CACC;
+	color: #1F3A5F;
+	border: 1px solid #1F3A5F;
+	border-radius: 6px;
+	padding: 4px;
+	margin-right: 8px;
+	font-weight: normal;
 }
 
 /* ---------- Back link ---------- */

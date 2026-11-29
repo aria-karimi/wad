@@ -20,7 +20,7 @@
 				<div class="card">
 					<h2 class="cardtitle">Predicted Attention</h2>
 					<p class="small">Illustrative preview</p>
-					<div class="empty"></div>
+					<canvas id="attentionChart"></canvas>
 				</div>
 
 				<!-- Card 2: Delivery and Content -->
@@ -30,21 +30,21 @@
 							<td class="featurelist">
 								<h2>Delivery and Content</h2>
 								<p class="group">Delivery</p>
-								<p class="feature selected">Speaking rate</p>
-								<p class="feature">Pausing</p>
-								<p class="feature">Pitch variation</p>
-								<p class="feature">Loudness variation</p>
+								<p class="feature" id="speakingRate" onclick="showFeature('speakingRate', this)">Speaking rate</p>
+								<p class="feature" id="pausing" onclick="showFeature('pausing', this)">Pausing</p>
+								<p class="feature" id="pitchVariation" onclick="showFeature('pitchVariation', this)">Pitch variation</p>
+								<p class="feature" id="loudnessVariation" onclick="showFeature('loudnessVariation', this)">Loudness variation</p>
 
 								<p class="group">Content</p>
-								<p class="feature">Lexical novelty</p>
-								<p class="feature">Sentence length</p>
-								<p class="feature">Semantic change</p>
-								<p class="feature">Questions</p>
+								<p class="feature" id="lexicalNovelty" onclick="showFeature('lexicalNovelty', this)">Lexical novelty</p>
+								<p class="feature" id="sentenceLength" onclick="showFeature('sentenceLength', this)">Sentence length</p>
+								<p class="feature" id="semanticChange" onclick="showFeature('semanticChange', this)">Semantic change</p>
+								<p class="feature" id="questions" onclick="showFeature('questions', this)">Questions</p>
 							</td>
 							<td class="graphcell">
-								<h2 class="cardtitle">Speaking Rate</h2>
+								<h2 class="cardtitle" id="featureTitle">Speaking Rate</h2>
 								<p class="small">Illustrative preview</p>
-								<div class="empty"></div>
+								<canvas id="featureChart"></canvas>
 							</td>
 						</tr>
 					</table>
@@ -68,6 +68,9 @@
 		</tr>
 	</table>
 
+	<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+	<script src="results.js"></script>
+	<script src="features.js"></script>
 </body>
 
 </html>
