@@ -1,0 +1,6 @@
+[
+  {"lectureID": "L1", "windowIndex": 0, "attentionLevel": null},
+  {"lectureID": "L1", "windowIndex": 1, "attentionLevel": 1.0},
+  {"lectureID": "L1", "windowIndex": 2, "attentionLevel": 0.5},
+  {"lectureID": "L1", "windowIndex": 3, "attentionLevel": 0.0}
+]
