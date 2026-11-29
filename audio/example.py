@@ -24,8 +24,8 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    # Create a separate identifier for each lecture and use 10-second windows.
-    audioInput = AudioInput(lectureID=uuid4().hex, windowDuration=10.0)
+    # Create a lecture identifier; the configuration defines the processing settings.
+    audioInput = AudioInput(lectureID=uuid4().hex)
     audioInput.open(args.filePath)
     try:
         analyzer = AcousticAnalyzer()
