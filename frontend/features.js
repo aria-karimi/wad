@@ -2,33 +2,45 @@
 
 // The nice names shown above the graph, for each feature name in the JSON
 const featureTitles = {
-  speakingRate: "Speaking Rate",
-  pausing: "Pausing",
+  speakingPace: "Speaking Rate",
+  pauseCount: "Pausing",
   pitchVariation: "Pitch Variation",
   loudnessVariation: "Loudness Variation",
   lexicalNovelty: "Lexical Novelty",
-  sentenceLength: "Sentence Length",
-  semanticChange: "Semantic Change",
-  questions: "Questions"
+  averageSentenceLength: "Sentence Length",
+  semanticShift: "Semantic Change",
+  questionCount: "Questions"
 };
 
-let featureData = [];     // will hold the list of windows from features.json
-let featureChart = null;  // will hold the graph, so we can remove it before drawing a new one
+let featureData = [];    // Feature windows received from the API
+let featureChart = null; // Current Chart.js instance
+let audioWindows = [];   // Audio window timestamps
 
-// 1. Read the data once, when the page opens, then show the first feature
-fetch("features.json")
-  .then(response => response.json())
-  .then(data => {
-    featureData = data;
-    showFeature("speakingRate", document.getElementById("speakingRate"));
-  });
+// THIS SECTION IS COMMENTED OUT TO AVOID STATIC FETCHING OF FEATURES.JSON.
+// // 1. Read the data once, when the page opens, then show the first feature
+// fetch("features.json")
+//   .then(response => response.json())
+//   .then(data => {
+//     featureData = data;
+//     showFeature("speakingRate", document.getElementById("speakingRate"));
+//   });
+
+lectureResults.then(data => {
+  featureData = data.features;
+  audioWindows = data.windows;
+
+  showFeature(
+    "speakingPace",
+    document.getElementById("speakingPace")
+  );
+});
 
 // 2. Runs when you click a feature in the list (see the onclick in the HTML)
 function showFeature(name, element) {
 
   // the x-axis (times) and y-axis (this feature's value in every window)
-  const times = featureData.map(w => w.windowIndex * 10 + "s");
-  const values = featureData.map(w => w.features[name]);
+  const times = featureData.map(w => windowLabel(w.windowIndex, audioWindows));
+  const values = featureData.map(w => w.features[name] ?? null);
 
   // change the title above the graph
   document.getElementById("featureTitle").innerHTML = featureTitles[name];

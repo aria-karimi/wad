@@ -1,35 +1,54 @@
-fetch("attention.json")
-  .then(response => response.json())
-  .then(data => {
-    const times = data.map(w => w.windowIndex * 10 + "s");   // ["0s", "10s", "20s", "30s"]
-    const levels = data.map(w => w.attentionLevel);          // [null, 1, 0.5, 0]
-
-    new Chart(document.getElementById("attentionChart"), {
-      type: "line",
-      data: {
-        labels: times,
-        datasets: [{ label: "Predicted attention", data: levels }]
-      },
-      options: {
-        scales: { y: { min: 0, max: 1 } }
-      }
-    });
+const lectureResults = fetch("/api/live")
+  .then(response => {
+    if (!response.ok) {
+      throw new Error("Failed to retrieve lecture results");
+    }
+    return response.json();
   });
-// turns seconds into "mm:ss", e.g. 75 -> "01:15"
+
+function windowLabel(index, windows) {
+  const window = windows.find(w => w.windowIndex === index);
+  return window ? `${window.startSec}s` : `Window ${index}`;
+}
+
 function formatTime(seconds) {
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
-  return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+
+  return String(m).padStart(2, "0") + ":" +
+         String(s).padStart(2, "0");
 }
 
-fetch("transcript.json")
-  .then(response => response.json())
-  .then(segments => {
-    const box = document.getElementById("transcript");
-    for (const seg of segments) {
-      box.innerHTML += '<p class="line">'
-                     + '<span class="time">' + formatTime(seg.startSec) + '</span> '
-                     + seg.text
-                     + '</p>';
+lectureResults.then(data => {
+  document.getElementById("filename").textContent = data.lectureID;
+
+  new Chart(document.getElementById("attentionChart"), {
+    type: "line",
+    data: {
+      labels: data.predictions.map(
+        p => windowLabel(p.windowIndex, data.windows)
+      ),
+      datasets: [{
+        label: "Predicted attention",
+        data: data.predictions.map(p => p.attentionLevel)
+      }]
+    },
+    options: {
+      scales: { y: { min: 0, max: 1 } }
     }
   });
+
+  const box = document.getElementById("transcript");
+
+  for (const seg of data.transcript) {
+    const line = document.createElement("p");
+    line.className = "line";
+
+    const time = document.createElement("span");
+    time.className = "time";
+    time.textContent = formatTime(seg.startSec);
+
+    line.append(time, " ", seg.text);
+    box.appendChild(line);
+  }
+});

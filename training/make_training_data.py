@@ -7,7 +7,7 @@ Run from the repo root:
 
 from pathlib import Path
 
-#from lecture_analyzer import LectureAnalyzer   # CORRECT WHEN ADDED
+from lectureAnalyzer import LectureAnalyzer
 
 TRAINING_FOLDER = Path(__file__).parent
 AUDIO_FOLDER = TRAINING_FOLDER / "training_lecture_audios"

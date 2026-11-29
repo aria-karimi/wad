@@ -32,8 +32,8 @@ def realLectureTables(folder: Path) -> list[pd.DataFrame]:
 
 if __name__ == "__main__":
     # ---- 1. train ----
-    trainingData = fakeTrainingTables(5)
-    # trainingData = realLectureTables(TRAINING_DATA)          # with real lectures
+    # trainingData = fakeTrainingTables(5)
+    trainingData = realLectureTables(TRAINING_DATA)          # with real lectures
     trainModel(trainingData, MODEL_PATH)
 
     # ---- 2. test on a lecture the model has never seen ----

@@ -21,23 +21,22 @@ class ResultsAPI:
         self.startLecture(None)
 
     # ---------- Called by the pipeline ----------
-
-    def startLecture(self, lectureID):
+    def startLecture(self, lectureID, windowTimes=None):
         """Forget the previous lecture and start a new, empty one."""
         with self._lock:
             self.lectureID = lectureID
             self.finished = False
             self.transcript = []    # list[TranscriptSegment]
             self.predictions = []   # list[AttentionPrediction]
+            self.features = []
+            self.boundaries = []
             self.aggregator = None  # FeatureAggregator: holds the features and topic boundaries
+            self.windowTimes = windowTimes or []
 
     def useAggregator(self, aggregator):
         """Give the FeatureAggregator of this lecture. Features and topic boundaries are read from it."""
         with self._lock:
             self.aggregator = aggregator
-            self.features = []      # list[FeatureWindow]
-            self.boundaries = []    # list[TopicBoundary]
-            self.predictions = []   # list[AttentionPrediction]
 
     def addTranscript(self, segments):
         """Add new TranscriptSegment objects."""
@@ -65,22 +64,25 @@ class ResultsAPI:
             self.finished = True
 
     # ---------- Called by the FastAPI endpoints ----------
-
     def getResults(self):
         """Everything collected so far, ready to be sent as JSON."""
         with self._lock:
-            features = []
-            boundaries = []
+            features = [_toJSON(w) for w in self.features]
+            boundaries = [_toJSON(b) for b in self.boundaries]
+
             if self.aggregator is not None:
                 features = _featureTableToJSON(self.aggregator)
-                boundaries = [_toJSON(b) for b in self.aggregator.topicBoundaries]
+                boundaries = [
+                    _toJSON(b) for b in self.aggregator.topicBoundaries
+                ]
 
             return {
                 "lectureID": self.lectureID,
                 "finished": self.finished,
+                "windows": self.windowTimes,
                 "transcript": [_toJSON(s) for s in self.transcript],
-                "features": [_toJSON(w) for w in self.features],
-                "topicBoundaries": [_toJSON(b) for b in self.boundaries],
+                "features": features,
+                "topicBoundaries": boundaries,
                 "predictions": [_toJSON(p) for p in self.predictions],
             }
 
