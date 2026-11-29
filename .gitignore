@@ -77,9 +77,7 @@ node_modules/
 Thumbs.db
 desktop.ini
 
-# Training audio and generated outputs
-training/training_lecture_audios/
-training/test_lecture_audios/
+#  generated outputs
 training/test_predictions.csv
 fake_lecture_features.csv
 
