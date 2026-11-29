@@ -1,4 +1,4 @@
-"""Bir ses penceresinden duraklama, perde ve ses şiddeti ölçümleri çıkarır."""
+"""Extract pause, pitch, and loudness measurements from an audio window."""
 
 import numpy as np
 import parselmouth
@@ -9,18 +9,18 @@ from shared.contracts import AudioWindow, FeatureWindow
 
 class AcousticAnalyzer:
     def __init__(self):
-        # Hazır VAD modelini bir kez yükler, bütün pencerelerde tekrar kullanırız.
+        # Load the pretrained VAD model once and reuse it for all windows.
         self.vadModel = load_silero_vad()
 
     def extractFeatures(self, window: AudioWindow) -> FeatureWindow:
-        # AudioInput'ın ürettiği mono, 16 kHz sesle çalışırız.
+        # Use the mono, 16 kHz audio produced by AudioInput.
         if window.sampleRate != 16000 or window.samples.ndim != 1:
-            raise ValueError("Ses tek kanallı ve 16000 Hz olmalı.")
+            raise ValueError("Audio must be mono and sampled at 16000 Hz.")
         if window.samples.size == 0 or not np.isfinite(window.samples).all():
-            raise ValueError("Ses penceresi boş veya geçersiz örnekler içeriyor.")
+            raise ValueError("The audio window is empty or contains invalid samples.")
 
-        # VAD, konuşma aralıklarının başlangıç ve bitiş örneklerini verir.
-        # En az 500 ms sessizlik iki konuşma aralığını ayırır; kenarlara dolgu eklemeyiz.
+        # VAD returns the start and end sample indices of speech regions.
+        # Separate speech regions with at least 500 ms of silence; do not pad their boundaries.
         speechRegions = get_speech_timestamps(
             window.samples,
             self.vadModel,
@@ -29,30 +29,30 @@ class AcousticAnalyzer:
             speech_pad_ms=0,
         )
 
-        # Yalnızca bu pencerenin içindeki iki konuşma aralığı arasındaki boşlukları sayarız.
-        # Pencerenin başındaki ve sonundaki sessizliği duraklama olarak saymayız.
+        # Count only gaps between two speech regions within this window.
+        # Do not count silence at the start or end of the window as a pause.
         pauseCount = float(max(0, len(speechRegions) - 1))
         pitchValues = []
         loudnessValues = []
 
         for region in speechRegions:
-            # Perde ve ses şiddetini, VAD'nin konuşma olarak belirlediği seslerden ölçeriz.
+            # Measure pitch and intensity in the audio identified as speech by VAD.
             speech = window.samples[region["start"]:region["end"]]
             if len(speech) / window.sampleRate < 0.064:
-                continue  # Çok kısa ses parçaları güvenilir bir Praat ölçümü vermez.
+                continue  # Very short audio segments do not provide reliable Praat measurements.
             sound = parselmouth.Sound(speech, sampling_frequency=window.sampleRate)
 
-            # Hz cinsinden perde değerlerini alırız. Sıfır, perde ölçülemediği anlamına gelir.
+            # Get pitch values in Hz. Zero means that pitch could not be measured.
             pitch = sound.to_pitch().selected_array["frequency"]
             pitch = pitch[(pitch > 0) & np.isfinite(pitch)]
             pitchValues.extend(pitch)
 
-            # Konuşmanın ses şiddetini dB cinsinden alır, geçersiz değerleri eleriz.
+            # Get speech intensity values in dB and discard invalid values.
             loudness = sound.to_intensity().values[0]
             loudnessValues.extend(loudness[np.isfinite(loudness)])
 
-        # Standart sapma, ölçümlerin pencere boyunca ne kadar değiştiğini gösterir.
-        # Ölçüm yoksa None kullanırız; böylece eksik değer sıfırla karışmaz.
+        # Standard deviation measures how much the values change throughout the window.
+        # Use None when no measurement is available to distinguish missing values from zero.
         pitchVariation = None
         loudnessVariation = None
         if pitchValues:
@@ -60,8 +60,8 @@ class AcousticAnalyzer:
         if loudnessValues:
             loudnessVariation = float(np.std(loudnessValues))
 
-        # Aynı ders ve pencere kimlikleriyle sonuçları FeatureAggregator'a teslim ederiz.
-        # speakingPace ve nonSpeechFraction dil analizi tarafında zaten hesaplanıyor.
+        # Pass the results to FeatureAggregator using the same lecture and window identifiers.
+        # speakingPace and nonSpeechFraction are already calculated by linguistic analysis.
         return FeatureWindow(
             lectureID=window.lectureID,
             windowIndex=window.index,

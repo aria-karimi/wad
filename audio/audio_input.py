@@ -1,4 +1,4 @@
-"""Kayıtlı ders sesini, sırayla AudioWindow nesneleri olarak okur."""
+"""Read recorded lecture audio as consecutive AudioWindow objects."""
 
 from math import isfinite
 
@@ -11,21 +11,21 @@ from shared.contracts import AudioWindow
 
 class AudioInput:
     def __init__(self, lectureID: str, windowDuration: float = 10.0):
-        # Süreyi örnek sayısına çevirebilmek için pozitif, sonlu bir değer gerekir.
+        # The duration must be positive and finite so it can be converted to a sample count.
         if not isfinite(windowDuration) or round(windowDuration * 16000) < 1:
-            raise ValueError("Pencere süresi pozitif olmalı ve en az bir örnek içermeli.")
+            raise ValueError("Window duration must be positive and correspond to at least one sample.")
 
         self.lectureID = lectureID
         self.windowDuration = windowDuration
-        self.sampleRate = 16000  # Transkripsiyonun beklediği saniyelik örnek sayısı.
+        self.sampleRate = 16000  # Number of samples per second expected by transcription.
         self.filePath = None
-        self._file = None  # Açık ses dosyasını burada tutarız.
+        self._file = None  # Keep the open audio file here.
         self._windowSamples = round(windowDuration * self.sampleRate)
-        self._position = 0  # Şimdiye kadar üretilen 16 kHz ses örneği sayısı.
+        self._position = 0  # Number of 16 kHz audio samples emitted so far.
         self._index = 0
 
     def open(self, filePath: str) -> None:
-        # Önceki dosya açıksa kapatır, yeni dosyayı okumaya hazırlarız.
+        # Close any previously opened file and prepare the new one for reading.
         self.close()
         self._file = sf.SoundFile(filePath)
         self.filePath = filePath
@@ -36,35 +36,35 @@ class AudioInput:
         if self._file is None:
             raise RuntimeError("Önce open(filePath) ile ses dosyasını açmalısın.")
 
-        # Dosyanın toplam süresinin 16 kHz'de kaç örnek edeceğini hesaplarız.
+        # Calculate the total number of samples the file would contain at 16 kHz.
         totalSamples = round(self._file.frames * self.sampleRate / self._file.samplerate)
         sampleCount = min(self._windowSamples, totalSamples - self._position)
         if sampleCount <= 0:
-            return None  # Dosya bitti; sıradaki pencere yok.
+            return None  # End of file; no next window.
 
-        # Hedef pencerenin bitişini dosyanın kendi örnekleme hızına çeviririz.
-        # Her sınırı toplam konumdan hesaplamak, yuvarlama hatasının birikmesini önler.
+        # Convert the target window's end position to the file's original sample rate.
+        # Compute each boundary from the total position to prevent rounding errors from accumulating.
         endFrame = round((self._position + sampleCount) * self._file.samplerate / self.sampleRate)
         endFrame = min(endFrame, self._file.frames)
         frameCount = endFrame - self._file.tell()
         if frameCount < 1:
-            raise ValueError("Pencere süresi bu dosyanın örnekleme hızı için çok kısa.")
+            raise ValueError("Window duration is too short for this file's sample rate.")
 
-        # Yalnızca bu pencerenin sesini okuruz. Her satır bir anı, sütunlar kanalları taşır.
+        # Read only this window. Rows represent time instants; columns represent channels.
         channels = self._file.read(frameCount, dtype="float32", always_2d=True)
-        samples = channels.mean(axis=1)  # Sol ve sağ kanalı ortalayarak mono yaparız.
+        samples = channels.mean(axis=1)  # Average the left and right channels to produce mono audio.
 
-        # Gerekirse mevcut Parselmouth kütüphanesiyle örnekleme hızını 16 kHz'e çeviririz.
+        # If needed, use the existing Parselmouth library to resample the audio to 16 kHz.
         if self._file.samplerate != self.sampleRate:
             sound = parselmouth.Sound(samples, sampling_frequency=self._file.samplerate)
             samples = sound.resample(self.sampleRate).values[0].astype(np.float32)
 
-        # Dönüşümde oluşabilen bir örneklik yuvarlama farkını hedef uzunluğa eşitleriz.
+        # Match the target length by correcting a possible one-sample rounding difference.
         if len(samples) < sampleCount:
             samples = np.pad(samples, (0, sampleCount - len(samples)), mode="edge")
         samples = samples[:sampleCount]
 
-        # Kimlik ve zaman bilgileri, diğer bileşenlerin bu parçayı eşleştirmesini sağlar.
+        # Identifiers and timestamps allow other components to align this segment.
         window = AudioWindow(
             lectureID=self.lectureID,
             index=self._index,
@@ -73,12 +73,12 @@ class AudioInput:
             samples=samples,
             sampleRate=self.sampleRate,
         )
-        self._position += sampleCount  # Sonraki çağrı bu pencerenin bittiği yerden başlar.
+        self._position += sampleCount  # The next call starts where this window ends.
         self._index += 1
-        return window  # Dosyanın son parçası kısaysa gerçek uzunluğuyla döner.
+        return window  # Return the final window at its actual length if it is shorter.
 
     def close(self) -> None:
-        # İşimiz bitince işletim sisteminin açık tuttuğu dosyayı serbest bırakırız.
+        # Release the file resource held by the operating system when finished.
         if self._file is not None:
             self._file.close()
             self._file = None

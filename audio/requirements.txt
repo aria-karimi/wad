@@ -1,7 +1,7 @@
-# AudioInput için dosya okuma ve sayısal diziler.
+# File reading and numerical arrays for AudioInput.
 numpy
 soundfile
-# Örnekleme hızı dönüşümü, perde ve ses şiddeti ölçümü.
+# Sample rate conversion, pitch measurement, and intensity measurement.
 praat-parselmouth
-# Hazır konuşma algılama modeli; PyTorch bağımlılığını da kurar.
+# Pretrained speech detection model; also installs the PyTorch dependency.
 silero-vad
