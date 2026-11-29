@@ -108,3 +108,21 @@ class TopicBoundary:
     windowIndex: int
     lectureID: str
     timeSec: float
+
+@dataclass
+class AttentionPrediction:
+    """
+    A predicted attention level for a lecture window.
+
+    Produced by the attention prediction model and consumed by
+    downstream components (e.g., visualization).
+
+    Attributes:
+        lectureID: Identifier of the source lecture/session.
+        windowIndex: Index of the corresponding AudioWindow.
+        level: Predicted attention level (0.0 = low, 0.5 = medium, 1.0 = high).
+    """
+
+    lectureID: str
+    windowIndex: int
+    attentionLevel: float
