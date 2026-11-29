@@ -1,0 +1,7 @@
+# File reading and numerical arrays for AudioInput.
+numpy
+soundfile
+# Sample rate conversion, pitch measurement, and intensity measurement.
+praat-parselmouth
+# Pretrained speech detection model; also installs the PyTorch dependency.
+silero-vad

@@ -1,0 +1,8 @@
+[
+  {"lectureID": "L1", "index": 0, "startSec": 0.0,  "endSec": 6.5,  "text": "Good morning everyone, today we continue with integrals."},
+  {"lectureID": "L1", "index": 1, "startSec": 6.5,  "endSec": 14.2, "text": "Last week we saw how to find the area under a curve."},
+  {"lectureID": "L1", "index": 2, "startSec": 14.2, "endSec": 21.0, "text": "Today we will look at integration by parts."},
+  {"lectureID": "L1", "index": 3, "startSec": 21.0, "endSec": 29.8, "text": "Let's start with a simple example on the board."},
+  {"lectureID": "L1", "index": 4, "startSec": 29.8, "endSec": 37.5, "text": "We choose u and dv, then apply the formula."},
+  {"lectureID": "L1", "index": 5, "startSec": 37.5, "endSec": 45.0, "text": "Does anyone know what the derivative of u is here?"}
+]
