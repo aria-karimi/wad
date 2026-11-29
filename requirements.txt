@@ -1,0 +1,5 @@
+-r audio/requirements.txt
+-r nlp/requirements.txt
+-r aggregation/requirements.txt
+-r prediction/requirements.txt
+-r api/requirements.txt
