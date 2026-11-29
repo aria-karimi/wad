@@ -1,6 +1,8 @@
 """Read recorded lecture audio as consecutive AudioWindow objects."""
 
 from math import isfinite
+from pathlib import Path
+import tomllib
 
 import numpy as np
 import parselmouth
@@ -9,19 +11,29 @@ import soundfile as sf
 from shared.contracts import AudioWindow
 
 
+configPath = Path(__file__).with_name("config.toml")
+with configPath.open("rb") as file:
+    config = tomllib.load(file)["audioInput"]
+
+
 class AudioInput:
-    def __init__(self, lectureID: str, windowDuration: float = 10.0):
+    def __init__(self, lectureID: str):
+        # Always read processing settings from the required configuration.
+        windowDuration = config["windowDurationSec"]
+        sampleRate = config["sampleRate"]
+        if type(sampleRate) is not int or sampleRate <= 0:
+            raise ValueError("sampleRate must be a positive integer.")
         # The duration must be positive and finite so it can be converted to a sample count.
-        if not isfinite(windowDuration) or round(windowDuration * 16000) < 1:
+        if not isfinite(windowDuration) or round(windowDuration * sampleRate) < 1:
             raise ValueError("Window duration must be positive and correspond to at least one sample.")
 
         self.lectureID = lectureID
         self.windowDuration = windowDuration
-        self.sampleRate = 16000  # Number of samples per second expected by transcription.
+        self.sampleRate = sampleRate  # Target number of samples per second from the configuration.
         self.filePath = None
         self._file = None  # Keep the open audio file here.
         self._windowSamples = round(windowDuration * self.sampleRate)
-        self._position = 0  # Number of 16 kHz audio samples emitted so far.
+        self._position = 0  # Number of output audio samples emitted so far.
         self._index = 0
 
     def open(self, filePath: str) -> None:
@@ -36,7 +48,7 @@ class AudioInput:
         if self._file is None:
             raise RuntimeError("Önce open(filePath) ile ses dosyasını açmalısın.")
 
-        # Calculate the total number of samples the file would contain at 16 kHz.
+        # Calculate the total sample count at the configured target sample rate.
         totalSamples = round(self._file.frames * self.sampleRate / self._file.samplerate)
         sampleCount = min(self._windowSamples, totalSamples - self._position)
         if sampleCount <= 0:
@@ -54,7 +66,7 @@ class AudioInput:
         channels = self._file.read(frameCount, dtype="float32", always_2d=True)
         samples = channels.mean(axis=1)  # Average the left and right channels to produce mono audio.
 
-        # If needed, use the existing Parselmouth library to resample the audio to 16 kHz.
+        # If needed, use Parselmouth to resample the audio to the configured target rate.
         if self._file.samplerate != self.sampleRate:
             sound = parselmouth.Sound(samples, sampling_frequency=self._file.samplerate)
             samples = sound.resample(self.sampleRate).values[0].astype(np.float32)

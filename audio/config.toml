@@ -1,0 +1,22 @@
+# Configuration for the recorded-audio input and acoustic analysis prototype.
+# All settings are required. Save this file and restart the program after editing.
+
+[audioInput]
+# Technologies: soundfile (file reading), NumPy (mono float32 arrays),
+# and Parselmouth (sample rate conversion).
+sampleRate = 16000       # Target audio sampling rate in Hz. Keep 16000 for Whisper integration.
+windowDurationSec = 10.0 # Duration of each audio window in seconds; the final window may be shorter.
+
+[acoustic]
+# Technologies: Silero VAD (speech detection), Parselmouth/Praat (pitch and intensity),
+# and NumPy (standard deviation).
+vadThreshold = 0.5                # Speech probability threshold, between 0 and 1.
+vadMinSilenceDurationMs = 500     # Minimum silent gap separating speech regions, in milliseconds.
+vadSpeechPadMs = 0                # Extra padding on each side of a speech region, in milliseconds.
+minPraatSegmentDurationSec = 0.064 # Minimum segment duration for Praat measurements, in seconds.
+
+enabledFeatures = [              # Comment out features that should not be included in the output.
+    "pauseCount",                # Number of gaps between detected speech regions within a window.
+    "pitchVariation",            # Standard deviation of valid pitch measurements, in Hz.
+    "loudnessVariation",         # Standard deviation of speech intensity measurements, in dB.
+]
