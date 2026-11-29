@@ -35,11 +35,24 @@ class ResultsAPI:
         """Give the FeatureAggregator of this lecture. Features and topic boundaries are read from it."""
         with self._lock:
             self.aggregator = aggregator
+            self.features = []      # list[FeatureWindow]
+            self.boundaries = []    # list[TopicBoundary]
+            self.predictions = []   # list[AttentionPrediction]
 
     def addTranscript(self, segments):
         """Add new TranscriptSegment objects."""
         with self._lock:
             self.transcript.extend(segments)
+
+    def addFeatures(self, windows):
+        """Add new FeatureWindow objects."""
+        with self._lock:
+            self.features.extend(windows)
+
+    def addTopicBoundaries(self, boundaries):
+        """Add new TopicBoundary objects."""
+        with self._lock:
+            self.boundaries.extend(boundaries)
 
     def addPredictions(self, predictions):
         """Add new AttentionPrediction objects."""
@@ -66,8 +79,8 @@ class ResultsAPI:
                 "lectureID": self.lectureID,
                 "finished": self.finished,
                 "transcript": [_toJSON(s) for s in self.transcript],
-                "features": features,
-                "topicBoundaries": boundaries,
+                "features": [_toJSON(w) for w in self.features],
+                "topicBoundaries": [_toJSON(b) for b in self.boundaries],
                 "predictions": [_toJSON(p) for p in self.predictions],
             }
 

@@ -76,3 +76,9 @@ node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+#  generated outputs
+training/test_predictions.csv
+fake_lecture_features.csv
+
+!prediction/model.joblib
