@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>WAD · Recorder</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script type="module" src="/static/recorder.js"></script>
+</head>
+<body>
+<main>
+    <header>
+        <h1>WAD Recorder</h1>
+        <p id="connection" class="muted" role="status">Connecting…</p>
+    </header>
+    <section class="panel">
+        <h2>Recording</h2>
+        <p>Keep this page in the foreground and the phone awake and plugged in. Audio is saved on this device.</p>
+        <dl class="summary">
+            <dt>Session</dt><dd id="sessionId">—</dd>
+            <dt>Status</dt><dd id="recorderStatus" role="status">Waiting for connection</dd>
+            <dt>Audio format</dt><dd id="audioFormat">—</dd>
+            <dt>Clock</dt><dd id="clockStatus">Awaiting sync</dd>
+            <dt>Elapsed</dt><dd id="elapsed">00:00:00</dd>
+            <dt>Saved audio</dt><dd id="saved">0 bytes</dd>
+            <dt>Audio upload</dt><dd id="upload">Waiting for recording</dd>
+            <dt>Storage</dt><dd id="storage">Not checked</dd>
+            <dt>Screen wake lock</dt><dd id="screen">Inactive</dd>
+        </dl>
+        <div class="actions">
+            <button id="prepare" type="button" class="primary" disabled>Enable microphone</button>
+            <button id="emergency" type="button" class="danger" hidden>Emergency stop</button>
+            <button id="recover" type="button" hidden>Confirm recording was interrupted</button>
+        </div>
+        <p id="problem" class="error" role="alert" hidden></p>
+    </section>
+    <section class="panel">
+        <h2>Local recordings</h2>
+        <p id="archiveStatus">Checking this browser’s storage…</p>
+        <label id="archiveLabel" for="archive" hidden>Recording session</label>
+        <select id="archive" hidden></select>
+        <div class="actions">
+            <button id="audio" type="button" hidden>Download audio</button>
+            <button id="metadata" type="button" hidden>Download timing JSON</button>
+            <button id="clear" type="button" class="danger" hidden>Clear saved recording</button>
+        </div>
+    </section>
+</main>
+</body>
+</html>

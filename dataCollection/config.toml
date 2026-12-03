@@ -1,0 +1,29 @@
+[server]
+host = "127.0.0.1"
+port = 8000
+publicUrl = "https://wad.blenny-krait.ts.net"
+
+[connection]
+heartbeatIntervalSec = 10
+reconnectIntervalSec = 2
+
+[synchronization]
+samples = 10
+intervalSec = 60
+
+[recording]
+format = "pcm"
+audioBitrate = 128000
+chunkIntervalSec = 5
+expectedDurationMin = 60
+uploadBlockBytes = 1048576
+
+[selfCaught]
+minimumIntervalSec = 10
+
+[prompted]
+minimumIntervalSec = 30
+participantsPerPrompt = 1
+averagePromptIntervalMin = 0.5
+responseTimeoutSec = 10
+vibrateOnPrompt = true

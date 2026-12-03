@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>WAD · Participant</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script type="module" src="/static/participant.js"></script>
+</head>
+<body>
+<main class="participant">
+    <h1 id="title">When Attention Drops</h1>
+    <section id="consent" hidden>
+        <p>This study compares self-reported attention with the content and delivery of a recorded lecture.</p>
+        <p>Your responses and their timing are stored under a random identifier. This page does not ask for your name or use your microphone. A separate phone records lecture audio and sends a copy to the study computer. The recording may pick up voices in the room.</p>
+        <p>Taking part is voluntary. You can stop reporting at any time.</p>
+        <button id="join" class="primary" type="button">I consent and want to join</button>
+    </section>
+    <p id="message" role="status"></p>
+    <section id="selfCaught" hidden aria-labelledby="selfInstructions">
+        <p id="selfInstructions">Tap each time you realize you weren’t paying attention to the lecture.</p>
+        <button id="reportDistraction" class="primary" type="button" disabled>I noticed I was distracted</button>
+        <p id="tapStatus" class="muted" role="status"></p>
+    </section>
+    <section id="prompt" hidden aria-labelledby="question">
+        <h2 id="question" tabindex="-1">How focused were you immediately before this prompt appeared?</h2>
+        <div class="choices" id="responses">
+            <button type="button" data-value="0">Completely distracted</button>
+            <button type="button" data-value="0.25">Mostly distracted</button>
+            <button type="button" data-value="0.5">Moderately focused</button>
+            <button type="button" data-value="0.75">Mostly focused</button>
+            <button type="button" data-value="1">Fully focused</button>
+        </div>
+    </section>
+    <p id="connection" class="muted" role="status">Connecting…</p>
+    <p id="problem" class="error" role="alert" hidden></p>
+    <button id="backup" type="button" hidden>Save pending data</button>
+</main>
+</body>
+</html>

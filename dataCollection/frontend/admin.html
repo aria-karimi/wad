@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>WAD · Administrator</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+<main>
+    <header>
+        <h1>WAD Administrator</h1>
+        <p id="connection" class="muted" role="status">Connecting…</p>
+    </header>
+    <p id="problem" class="error" role="alert" hidden></p>
+    <div id="dashboard" hidden>
+        <section class="panel">
+            <h2>Session</h2>
+            <dl id="sessionSummary" class="summary"></dl>
+            <div class="actions">
+                <button id="start" type="button" class="primary" disabled>Start session</button>
+                <button id="stop" type="button" class="danger" disabled>Stop session</button>
+            </div>
+            <ul id="warnings" class="warnings" aria-label="Warnings"></ul>
+        </section>
+        <section class="panel">
+            <h2>Join links</h2>
+            <form id="linksForm">
+                <label for="publicUrl">Public application URL</label>
+                <div class="actions">
+                    <input id="publicUrl" type="url" required placeholder="https://your-tunnel.example" autocomplete="off">
+                    <button id="generate" type="submit">Generate QR codes</button>
+                </div>
+            </form>
+            <div id="links" class="columns" hidden>
+                <div>
+                    <h3>Participant</h3>
+                    <img id="participantQr" width="216" height="216" alt="Participant join QR code">
+                    <a id="participantLink"></a>
+                </div>
+                <div>
+                    <h3>Recorder</h3>
+                    <img id="recorderQr" width="216" height="216" alt="Protected recorder QR code">
+                    <a id="recorderLink">Open protected recorder link</a>
+                </div>
+            </div>
+        </section>
+        <section class="panel">
+            <h2>Recorder</h2>
+            <dl id="recorderSummary" class="summary"></dl>
+        </section>
+        <section class="panel">
+            <h2>Participants</h2>
+            <p id="participantCount"></p>
+            <div class="tableScroll">
+                <table>
+                    <thead><tr><th scope="col">Participant ID</th><th scope="col">Connection</th><th scope="col">Clock</th></tr></thead>
+                    <tbody id="participants"></tbody>
+                </table>
+            </div>
+        </section>
+        <section class="panel">
+            <h2>Collection settings</h2>
+            <form id="settingsForm">
+                <fieldset id="settingsControls" disabled>
+                    <div class="columns settingsFields">
+                        <div>
+                            <label id="minimumIntervalLabel" for="minimumIntervalSec">Minimum interval (seconds)</label>
+                            <input id="minimumIntervalSec" type="number" min="0.001" step="any" required>
+                        </div>
+                        <div data-prompt-setting>
+                            <label for="participantsPerPrompt">Participants per prompt</label>
+                            <input id="participantsPerPrompt" type="number" min="1" step="1" required>
+                        </div>
+                        <div data-prompt-setting>
+                            <label for="averagePromptIntervalMin">Average time between prompt events (minutes)</label>
+                            <input id="averagePromptIntervalMin" type="number" min="0" step="any" required>
+                        </div>
+                        <div data-prompt-setting>
+                            <label for="responseTimeoutSec">Time to answer (seconds)</label>
+                            <input id="responseTimeoutSec" type="number" min="0.001" step="any" required>
+                        </div>
+                    </div>
+                    <label class="actions" data-prompt-setting><input id="vibrateOnPrompt" type="checkbox"> Vibrate on prompt</label>
+                    <button id="applySettings" type="submit">Apply settings</button>
+                </fieldset>
+            </form>
+            <p id="settingsStatus" class="muted" role="status" hidden></p>
+        </section>
+        <section id="promptPanel" class="panel" hidden>
+            <h2>Prompts</h2>
+            <div class="actions">
+                <button id="previewCue" type="button" disabled>Preview visual cue</button>
+                <span id="previewStatus" class="muted" role="status"></span>
+            </div>
+            <dl id="promptSummary" class="summary"></dl>
+        </section>
+    </div>
+</main>
+</body>
+</html>

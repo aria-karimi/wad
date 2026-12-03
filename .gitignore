@@ -77,8 +77,16 @@ node_modules/
 Thumbs.db
 desktop.ini
 
+# Extracted training data and features
+training/training_data/*
+
 #  generated outputs
 training/test_predictions.csv
 fake_lecture_features.csv
 
+# Trained model file not to be ignored
 !prediction/model.joblib
+
+# WAD data collection
+dataCollection/recordings/*
+!dataCollection/recordings/.gitkeep
