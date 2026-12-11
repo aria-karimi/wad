@@ -1,10 +1,38 @@
-const lectureResults = fetch("/api/live")
-  .then(response => {
-    if (!response.ok) {
-      throw new Error("Failed to retrieve lecture results");
-    }
-    return response.json();
-  });
+// ---------- Getting the results ----------
+// Recorded lecture: the results are already complete ("finished": true), so we ask once.
+// Live lecture: results keep arriving, so we ask again every 2 seconds until "finished" is true.
+
+const REFRESH_MS = 2000;
+
+let attentionChart = null;  // Chart.js graph of the predicted attention
+let shownSegments = 0;      // how many transcript lines are already on the page
+
+function loadResults() {
+  fetch("/api/live")
+    .then(response => {
+      if (!response.ok) {
+        throw new Error("Failed to retrieve lecture results");
+      }
+      return response.json();
+    })
+    .then(data => {
+      showResults(data);
+      if (!data.finished) {
+        setTimeout(loadResults, REFRESH_MS);   // live lecture: ask again later
+      }
+    });
+}
+
+function showResults(data) {
+  document.getElementById("filename").textContent = data.lectureID;
+  setupAudio(data);
+  drawAttention(data);
+  addNewTranscript(data);
+  updateFeatures(data);   // in features.js
+}
+
+
+// ---------- Helpers ----------
 
 function windowLabel(index, windows) {
   const window = windows.find(w => w.windowIndex === index);
@@ -19,28 +47,42 @@ function formatTime(seconds) {
          String(s).padStart(2, "0");
 }
 
-lectureResults.then(data => {
-  document.getElementById("filename").textContent = data.lectureID;
 
-  new Chart(document.getElementById("attentionChart"), {
-    type: "line",
-    data: {
-      labels: data.predictions.map(
-        p => windowLabel(p.windowIndex, data.windows)
-      ),
-      datasets: [{
-        label: "Predicted attention",
-        data: data.predictions.map(p => p.attentionLevel)
-      }]
-    },
-    options: {
-      scales: { y: { min: 0, max: 1 } }
-    }
-  });
+// ---------- Predicted Attention graph ----------
 
+function drawAttention(data) {
+  const labels = data.predictions.map(p => windowLabel(p.windowIndex, data.windows));
+  const levels = data.predictions.map(p => p.attentionLevel);
+
+  if (attentionChart === null) {
+    attentionChart = new Chart(document.getElementById("attentionChart"), {
+      type: "line",
+      data: {
+        labels: labels,
+        datasets: [{ label: "Predicted attention", data: levels }]
+      },
+      options: {
+        scales: { y: { min: 0, max: 1 } }
+      }
+    });
+  } else {
+    // live lecture: keep the same graph, just give it the new points
+    attentionChart.data.labels = labels;
+    attentionChart.data.datasets[0].data = levels;
+    attentionChart.update("none");
+  }
+}
+
+
+// ---------- Lecture Transcript ----------
+
+function addNewTranscript(data) {
   const box = document.getElementById("transcript");
 
-  for (const seg of data.transcript) {
+  // only the segments we have not shown yet
+  const newSegments = data.transcript.slice(shownSegments);
+
+  for (const seg of newSegments) {
     const line = document.createElement("p");
     line.className = "line";
 
@@ -49,6 +91,45 @@ lectureResults.then(data => {
     time.textContent = formatTime(seg.startSec);
 
     line.append(time, " ", seg.text);
+
+    // clicking a line jumps the audio to that moment (recorded lectures)
+    line.onclick = () => seekTo(seg.startSec);
+
     box.appendChild(line);
   }
-});
+  shownSegments = data.transcript.length;
+
+  // live lecture: follow the newest line, like a chat
+  if (!data.finished && newSegments.length > 0) {
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+
+// ---------- Audio player (recorded lectures) ----------
+
+function setupAudio(data) {
+  const player = document.getElementById("audioPlayer");
+  const card = document.getElementById("audioCard");
+
+  if (!data.hasAudio) {
+    card.style.display = "none";    // live lecture: there is no file to play
+    return;
+  }
+  card.style.display = "";
+  if (!player.getAttribute("src")) {
+    player.src = "/api/audio";      // load the file only once
+  }
+}
+
+function seekTo(timeSec) {
+  const player = document.getElementById("audioPlayer");
+  if (!player.getAttribute("src")) {
+    return;                         // no audio (live lecture)
+  }
+  player.currentTime = timeSec;
+  player.play();
+}
+
+
+loadResults();

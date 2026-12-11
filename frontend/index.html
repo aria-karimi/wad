@@ -29,27 +29,11 @@
 						<tr>
 							<td class="featurelist">
 								<h2>Delivery and Content</h2>
-								<p class="group">Delivery</p>
-								<p class="feature" id="speakingPace"
-									onclick="showFeature('speakingPace', this)">Speaking rate</p>
-									<p class="feature" id="pauseCount"
-									onclick="showFeature('pauseCount', this)">Pausing</p>
-									<p class="feature" id="pitchVariation"
-									onclick="showFeature('pitchVariation', this)">Pitch variation</p>
-									<p class="feature" id="loudnessVariation"
-									onclick="showFeature('loudnessVariation', this)">Loudness variation</p>
-								<p class="group">Content</p>
-									<p class="feature" id="lexicalNovelty"
-									onclick="showFeature('lexicalNovelty', this)">Lexical novelty</p>
-									<p class="feature" id="averageSentenceLength"
-									onclick="showFeature('averageSentenceLength', this)">Sentence length</p>
-									<p class="feature" id="semanticShift"
-									onclick="showFeature('semanticShift', this)">Semantic change</p>
-									<p class="feature" id="questionCount"
-									onclick="showFeature('questionCount', this)">Questions</p>
+								<!-- filled by features.js with every feature that arrives in the data -->
+								<div id="featureList"></div>
 							</td>
 							<td class="graphcell">
-								<h2 class="cardtitle" id="featureTitle">Speaking Rate</h2>
+								<h2 class="cardtitle" id="featureTitle"></h2>
 								<p class="small">Illustrative preview</p>
 								<canvas id="featureChart"></canvas>
 							</td>
@@ -57,9 +41,9 @@
 					</table>
 				</div>
 
-				<!-- Card 3: Audio player (empty for now) -->
-				<div class="card">
-					<div class="emptybar"></div>
+				<!-- Card 3: Audio player (recorded lectures only; hidden for live lectures) -->
+				<div class="card" id="audioCard">
+					<audio id="audioPlayer" controls preload="metadata"></audio>
 				</div>
 
 				<a class="back" href="index.html">Back</a>

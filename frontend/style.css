@@ -61,8 +61,8 @@ h1 {
 }
 
 /* Empty area where the audio player will go later */
-.emptybar {
-	height: 30px;
+#audioPlayer {
+	width: 100%;
 }
 
 /* ---------- Delivery and Content card ---------- */
@@ -101,11 +101,13 @@ h1 {
 
 #transcript {
 	height: 560px;
+	overflow-y: auto;               /* not in slides: adds a scrollbar instead of spilling out of the box */
 }
 
 .line {
 	font-size: 13px;
 	font-weight: bold;
+	cursor: pointer;                /* clicking a line jumps the audio to that moment */
 	line-height: 26px;              /* not in slides: space between lines, so the time badge does not overlap */
 }
 

@@ -32,6 +32,12 @@ class ResultsAPI:
             self.boundaries = []
             self.aggregator = None  # FeatureAggregator: holds the features and topic boundaries
             self.windowTimes = windowTimes or []
+            self.audioPath = None   # audio file of a recorded lecture (None for live lectures)
+
+    def setAudio(self, audioPath):
+        """Give the audio file of a recorded lecture, so the page can play it."""
+        with self._lock:
+            self.audioPath = audioPath
 
     def useAggregator(self, aggregator):
         """Give the FeatureAggregator of this lecture. Features and topic boundaries are read from it."""
@@ -79,6 +85,7 @@ class ResultsAPI:
             return {
                 "lectureID": self.lectureID,
                 "finished": self.finished,
+                "hasAudio": self.audioPath is not None,
                 "windows": self.windowTimes,
                 "transcript": [_toJSON(s) for s in self.transcript],
                 "features": features,

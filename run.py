@@ -20,6 +20,7 @@ if __name__ == "__main__":
     predictions = predictor.predict(features)
 
     results.startLecture(lectureID, analyzer.windowTimes)
+    results.setAudio(args.audioPath)
     results.useAggregator(analyzer.aggregator)
     results.addTranscript(analyzer.transcript)
     results.addPredictions(predictions)
