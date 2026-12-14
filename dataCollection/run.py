@@ -13,8 +13,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="WAD Data Collection")
     parser.add_argument("mode", nargs="?", choices=["selfCaught", "prompted"],
                         help="Create the first session at launch. Otherwise choose the mode in the admin panel.")
+    parser.add_argument("--owner", help="Administrator who owns the session created at launch.")
     args = parser.parse_args()
-    app = createApp(args.mode, config)
+    if args.owner and not args.mode:
+        parser.error("--owner requires a collection mode.")
+    app = createApp(args.mode, config, owner=args.owner)
     uvicorn.run(
         app,
         host=config["server"]["host"],

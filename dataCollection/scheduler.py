@@ -32,7 +32,7 @@ class Scheduler:
     async def run(self):
         dueMs = None
         averageMs = self.averageMs
-        while True:
+        while self.session.state not in ("stopping", "finished", "cancelled"):
             self.changed.clear()
             if averageMs != self.averageMs:
                 averageMs = self.averageMs

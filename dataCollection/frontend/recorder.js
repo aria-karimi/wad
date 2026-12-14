@@ -248,6 +248,7 @@ async function prepare() {
             audio.channelCount = 1;
             stream = await navigator.mediaDevices.getUserMedia({audio, video: false});
         }
+        if (connection.sessionChanged) return releaseMicrophone();
         const track = stream.getAudioTracks()[0];
         await database;
         await navigator.storage?.persist?.().catch(() => false);
@@ -280,6 +281,7 @@ async function prepare() {
         connection.event("recorderReady", {clockId: connection.clockId, storage: storageInfo});
         void lockScreen();
     } catch (error) {
+        if (connection.sessionChanged) return releaseMicrophone();
         preparationFailed(error.message);
     }
     render();
@@ -565,6 +567,19 @@ connection.addEventListener("state", ({detail}) => {
     }
     if (view.state === "finished") void uploadRecording();
     updateArchive();
+    render();
+});
+connection.addEventListener("ended", () => {
+    clearInterval(uploadTimer);
+    if (["preparing", "ready"].includes(phase)) {
+        phase = "idle";
+        releaseMicrophone();
+    }
+    if (["starting", "recording"].includes(phase)) {
+        showProblem("The server session ended. Use Emergency stop when done and download the phone backup.");
+    } else {
+        view = null;
+    }
     render();
 });
 connection.addEventListener("disconnect", render);

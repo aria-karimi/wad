@@ -1,7 +1,16 @@
 [server]
 host = "127.0.0.1"
 port = 8000
-publicUrl = "https://wad.blenny-krait.ts.net"
+publicUrl = "https://wad.ariakarimi.dev"
+
+[storage]
+recordingsPath = "recordings"
+observersPath = "observers.json"
+adminsPath = "admins.json"
+retentionHours = 24
+
+[admin]
+loginHours = 12
 
 [connection]
 heartbeatIntervalSec = 10

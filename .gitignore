@@ -88,5 +88,9 @@ fake_lecture_features.csv
 !prediction/model.joblib
 
 # WAD data collection
+dataCollection/admins.json
+dataCollection/admins.*.tmp
+dataCollection/observers.json
+dataCollection/observers.*.tmp
 dataCollection/recordings/*
 !dataCollection/recordings/.gitkeep

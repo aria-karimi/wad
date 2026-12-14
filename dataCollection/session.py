@@ -1,5 +1,8 @@
 import asyncio
+import secrets
+import shutil
 import time
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +18,21 @@ def validId(value):
 
 def number(value):
     return type(value) in (int, float) and abs(value) < 1e15
+
+def lectureInfo(data):
+    if not isinstance(data, dict):
+        raise ValueError("Invalid lecture information.")
+    info = {}
+    for key in ("courseID", "lectureTopic", "lectureType", "sessionNotes"):
+        value = data.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"{key} must be text.")
+        info[key] = (value or "").strip() or None
+    attendance = data.get("estimatedAttendance")
+    if attendance is not None and (type(attendance) is not int or attendance < 0):
+        raise ValueError("Estimated attendance must be a non-negative whole number.")
+    info["estimatedAttendance"] = attendance
+    return info
 
 def collectionSettings(mode, data):
     fields = {"minimumIntervalSec": (1000, "Minimum interval")}
@@ -45,6 +63,7 @@ class Client:
     queue: asyncio.Queue
     connected: bool = True
     synchronization: dict | None = None
+    observer: bool = False
 
     def send(self, message):
         try:
@@ -62,18 +81,33 @@ class Participant:
     lastTap: dict | None = None
 
 class Session:
-    def __init__(self, mode: str, config: dict, root: Path):
+    def __init__(self, mode: str, config: dict, root: Path, owner: str):
         self.mode = mode
+        self.owner = owner
         startedAt = datetime.now(timezone.utc)
         self.sessionId = f"{startedAt:%Y-%m-%d_%H-%M-%S}_{uuid4().hex[:8]}"
-        self.storage = Storage(root, self.sessionId, pcm=config["recording"]["format"] == "pcm")
-        self.metadata = {"sessionId": self.sessionId, "mode": mode, "state": "waiting",
-                         "audioFormat": config["recording"]["format"],
+        self.storage = Storage(root, self.sessionId, pcm=config["recording"]["format"] == "pcm",
+                               prompted=mode == "prompted")
+        self.metadata = {"sessionId": self.sessionId, "mode": mode, "owner": owner, "state": "waiting",
+                         "audioFormat": config["recording"]["format"], "observerIds": [],
                          "settingsHistory": [{"serverMs": self.now(), "settings": config[mode]}]}
-        self.storage.saveSession(self.metadata)
+        self.root = root
+        recording = config["recording"]
+        bitrate = 48000 * 32 if recording["format"] == "pcm" else recording["audioBitrate"]
+        self.minimumBytes = bitrate / 8 * recording["expectedDurationMin"] * 60 * 2
+        self.retentionStart = None
+        self.participantToken = secrets.token_urlsafe(32)
+        self.recorderToken = secrets.token_urlsafe(32)
         self.clients = {}
+        self.observerInvites = {}
+        self.observerReconnects = {}
+        self.reconnects = {}
         self.participants = {}
+        self.connections = []
+        self.peakConnected = 0
+        self.reportingParticipants = set()
         self.prompts = {}
+        self.collectionPending = False
         self.handled = set()
         self.recorderId = None
         self.recorderClockId = None
@@ -84,6 +118,8 @@ class Session:
         self.reportCount = 0
         self.warnings = set()
         self.scheduler = Scheduler(config["prompted"], self)
+        self.schedulerTask = None
+        self.updateStats()
 
     @staticmethod
     def now():
@@ -94,17 +130,80 @@ class Session:
         return self.metadata["state"]
 
     @property
+    def connectedCount(self):
+        return sum(p.client is not None and p.client.connected for p in self.participants.values())
+
+    @property
     def settingsHistory(self):
         return self.metadata["settingsHistory"]
 
     def transition(self, state: str, **data):
         metadata = {**self.metadata, **data, "state": state}
-        self.storage.saveSession(metadata)
+        if state == "starting" and self.state == "waiting":
+            self.storage.initialize(metadata, self.connections)
+        elif state != "waiting":
+            self.storage.saveSession(metadata)
+        if state == "finished" and self.state != "finished":
+            self.retentionStart = time.monotonic()
         self.metadata = metadata
+
+    def updateStats(self):
+        self.metadata["participantStats"] = {
+            "registered": len(self.participants), "reporting": len(self.reportingParticipants),
+            "peakConnected": self.peakConnected
+        }
+        if self.mode == "prompted":
+            prompts = self.prompts.values()
+            outcomes = Counter(prompt["outcome"] for prompt in prompts)
+            self.metadata["promptStats"] = {
+                "groups": len({prompt["promptGroupId"] for prompt in prompts}),
+                "issued": len(prompts), "displayed": sum(prompt["display"] is not None for prompt in prompts),
+                **{key: outcomes[key] for key in ("answered", "expired", "undelivered", "interrupted")}
+            }
+
+    def saveCollection(self, *, connections=False, prompts=False):
+        # A queued display or answer can revise an earlier timeout.
+        self.updateStats()
+        if self.state == "waiting":
+            return
+        warning = "Could not save collection logs. Check server storage."
+        try:
+            if connections or self.collectionPending:
+                self.storage.saveConnections(self.connections, self.audioStart)
+            if self.mode == "prompted" and (prompts or self.collectionPending):
+                self.storage.savePrompts(self.prompts.values(), self.audioStart)
+            self.storage.saveSession(self.metadata)
+        except OSError:
+            self.collectionPending = True
+            self.warnings.add(warning)
+        else:
+            self.collectionPending = False
+            self.warnings.discard(warning)
+
+    def logConnection(self, participantId, event, nowMs):
+        if self.state not in ("waiting", "starting", "recording"):
+            return
+        self.connections.append((participantId, event, nowMs))
+        self.peakConnected = max(self.peakConnected, self.connectedCount)
+        self.saveCollection(connections=True)
 
     def audioProgress(self):
         return {"bytes": self.storage.audioBytes, "complete": self.storage.audioComplete,
                 "file": self.storage.audioPath.name if self.storage.audioComplete else None}
+
+    def observerIdentity(self, token):
+        if not isinstance(token, str):
+            return None, None
+        observerId = self.observerReconnects.get(token)
+        if self.state in ("stopping", "finished"):
+            if observerId not in self.metadata["observerIds"]:
+                return None, None
+        elif not observerId:
+            observerId = self.observerInvites.get(token)
+            if observerId:
+                token = secrets.token_urlsafe(32)
+                self.observerReconnects[token] = observerId
+        return observerId, token
 
     def connect(self, client: Client):
         key = client.role, client.clientId
@@ -114,7 +213,11 @@ class Session:
             old.connected = False
         self.clients[key] = client
         if client.role == "participant" and client.clientId in self.participants:
+            nowMs = self.now()
+            if old and self.state not in ("stopping", "finished"):
+                self.connections.append((client.clientId, "disconnected", nowMs))
             self.participants[client.clientId].client = client
+            self.logConnection(client.clientId, "connected", nowMs)
         self.scheduler.changed.set()
 
     def disconnect(self, client: Client):
@@ -126,6 +229,7 @@ class Session:
             participant = self.participants.get(client.clientId)
             if participant and participant.client is client:
                 participant.client = None
+                self.logConnection(client.clientId, "disconnected", self.now())
         self.scheduler.changed.set()
 
     def view(self, client: Client):
@@ -167,6 +271,16 @@ class Session:
             } for participant in self.participants.values()]
             connectedCount = sum(participant["connected"] for participant in participants)
             warnings = sorted(self.warnings)
+            try:
+                directory = self.root
+                while not directory.exists() and directory != directory.parent:
+                    directory = directory.parent
+                freeBytes = shutil.disk_usage(directory).free
+                if freeBytes < self.minimumBytes:
+                    warnings.append("Low server storage. Free space is below twice the expected recording size.")
+            except OSError:
+                freeBytes = None
+                warnings.append("Cannot check server storage.")
             minimumParticipants = self.scheduler.minimumParticipants()
             if self.mode == "prompted" and connectedCount < minimumParticipants:
                 warnings.append(f"The target prompt rate needs at least {minimumParticipants} connected participants. "
@@ -177,17 +291,15 @@ class Session:
                 warnings.append("Recorder page changed. Check the phone and recover the saved recording.")
             view.update({
                 "participants": participants, "connectedCount": connectedCount,
-                "lecturerID": self.metadata.get("lecturerID"),
-                "reportCount": self.reportCount, "warnings": warnings,
+                "owner": self.owner, "lecturerID": self.metadata.get("lecturerID"),
+                "lectureInfo": self.metadata.get("lectureInfo"),
+                "reportCount": self.reportCount, "warnings": warnings, "freeBytes": freeBytes,
                 "settings": self.settingsHistory[-1]["settings"], "minimumParticipants": minimumParticipants,
                 "recorder": {
                     **self.recorderStatus, "connected": recorderConnected,
                     "ready": recorderReady, "synchronization": self.syncSummary(recorder), "upload": self.audioProgress()
                 },
-                "promptStats": {
-                    status: sum(status in prompt["statuses"] for prompt in self.prompts.values())
-                    for status in ("issued", "displayed", "answered", "undelivered", "expired")
-                }
+                "promptStats": self.metadata.get("promptStats", {})
             })
         return view
 
@@ -242,6 +354,8 @@ class Session:
             raise ValueError("Invalid event.")
         key = client.role, client.clientId, eventId
         if key in self.handled:
+            if self.collectionPending:
+                self.saveCollection()
             return
         if client.role == "participant":
             self.handleParticipant(client, eventId, kind, data, receiptMs)
@@ -264,7 +378,8 @@ class Session:
             if not (recorder and recorder.connected and recorder.synchronization
                     and recorder.clockId == self.recorderClockId and self.recorderStatus.get("status") == "ready"):
                 raise ValueError("Connect and prepare the recorder before starting.")
-            self.transition("starting", lecturerID=lecturerID.strip())
+            self.transition("starting", lecturerID=lecturerID.strip(),
+                            lectureInfo=lectureInfo(data.get("lectureInfo", {})))
         elif kind == "stop":
             if self.state in ("stopping", "finished"):
                 return
@@ -272,7 +387,7 @@ class Session:
                 raise ValueError("The session has not started.")
             cutoff = nowMs - self.audioStart if self.audioStart is not None else None
             self.transition("stopping", reportingEndRelativeMs=cutoff)
-            self.stopRequestedMs = nowMs
+            self.endReporting(nowMs)
             self.scheduler.changed.set()
         elif kind == "settings":
             if self.state not in ("waiting", "starting", "recording"):
@@ -327,6 +442,7 @@ class Session:
                             audioStartServerMs=stamp["serverMs"], audioStartUncertaintyMs=uncertaintyMs,
                             microphoneSettings=microphoneSettings)
             self.audioStart = stamp["serverMs"]
+            self.saveCollection(connections=True)
             self.recorderStatus["status"] = "recording"
         elif kind == "recorderStopped":
             if self.state == "finished":
@@ -345,6 +461,7 @@ class Session:
                                audioEndUncertaintyMs=stamp["uncertaintyMs"] + self.metadata["audioStartUncertaintyMs"])
             self.transition("finished", recordingOutcome=outcome, reportingEndRelativeMs=cutoff, **details)
             self.recordingEnd = recordingEnd
+            self.endReporting(min(endTimes) if endTimes else self.now())
             self.recorderStatus.update({key: data[key] for key in ("bytes", "chunks", "elapsedMs")
                                         if number(data.get(key)) and data[key] >= 0})
             self.recorderStatus["status"] = outcome
@@ -367,6 +484,9 @@ class Session:
                 if self.state in ("stopping", "finished"):
                     raise ValueError("This session is closed to new participants.")
                 self.participants[client.clientId] = Participant(client.clientId, client)
+                if client.observer:
+                    self.metadata["observerIds"].append(client.clientId)
+                self.logConnection(client.clientId, "connected", receiptMs)
                 self.scheduler.changed.set()
             return
         if not participant:
@@ -384,6 +504,7 @@ class Session:
                 if stamp[field] - lastTap[field] < lastTap["cooldownMs"]:
                     raise ValueError("This tap was within the minimum interval.")
             self.saveReport(eventId, participant, 1, stamp)
+            self.saveCollection()
             cooldownMs = self.settingsHistory[revision]["settings"]["minimumIntervalSec"] * 1000
             participant.lastTap = {**stamp, "eventId": eventId, "cooldownMs": cooldownMs}
         elif self.mode == "prompted" and kind in ("promptDisplayed", "promptAnswered"):
@@ -391,13 +512,15 @@ class Session:
         else:
             raise ValueError("Unknown participant event for this mode.")
 
-    def saveReport(self, eventId, participant, value, stamp):
+    def saveReport(self, eventId, participant, value, stamp, **details):
         self.storage.appendReport({
             "eventId": eventId, "participantId": participant.participantId, "value": value,
             "audioRelativeMs": stamp["serverMs"] - self.audioStart,
-            "timingUncertaintyMs": stamp["uncertaintyMs"] + self.metadata["audioStartUncertaintyMs"]
+            "timingUncertaintyMs": stamp["uncertaintyMs"] + self.metadata["audioStartUncertaintyMs"],
+            **details
         })
         self.reportCount += 1
+        self.reportingParticipants.add(participant.participantId)
 
     def eligibleParticipants(self, nowMs):
         eligible = []
@@ -413,7 +536,7 @@ class Session:
                 display = lastPrompt["display"]
                 if display:
                     eligibleMs = max(dispatchMs, display["serverMs"] + display["uncertaintyMs"]) + self.scheduler.minimumMs
-                elif "undelivered" in lastPrompt["statuses"]:
+                elif lastPrompt["outcome"] == "undelivered":
                     eligibleMs = lastPrompt["displayDeadlineServerMs"] + max(self.scheduler.minimumMs, lastPrompt["responseTimeoutMs"])
                 else:
                     eligibleMs = dispatchMs + self.scheduler.minimumMs
@@ -430,17 +553,19 @@ class Session:
         )}
 
     def issuePrompts(self, participants, nowMs):
+        groupId = str(uuid4())
         for participant in participants:
             promptId = str(uuid4())
             self.prompts[promptId] = {
-                "promptId": promptId, "participantId": participant.participantId,
+                "promptId": promptId, "promptGroupId": groupId, "participantId": participant.participantId,
                 "dispatchServerMs": nowMs, "displayDeadlineServerMs": nowMs + self.scheduler.timeoutMs,
                 "responseTimeoutMs": self.scheduler.timeoutMs,
-                "responseDeadlineServerMs": None, "display": None, "statuses": {"issued"}
+                "responseDeadlineServerMs": None, "display": None, "outcome": None
             }
             participant.lastPromptId = promptId
             participant.promptCount += 1
             participant.outstanding = promptId
+        self.saveCollection(prompts=True)
         self.broadcast()
 
     def expirePrompts(self, nowMs):
@@ -451,16 +576,35 @@ class Session:
                 continue
             prompt = self.prompts[participant.outstanding]
             deadlineMs = prompt["responseDeadlineServerMs"] or prompt["displayDeadlineServerMs"]
-            if nowMs >= deadlineMs or self.state != "recording":
-                status = "expired" if prompt["display"] else "undelivered"
-                prompt["statuses"].add(status)
+            if nowMs >= deadlineMs:
+                prompt["outcome"] = self.unansweredOutcome(prompt, nowMs)
                 participant.outstanding = None
                 changed = True
             else:
                 nextMs = min(nextMs, deadlineMs) if nextMs is not None else deadlineMs
         if changed:
+            self.saveCollection(prompts=True)
             self.broadcast()
         return nextMs
+
+    def endReporting(self, endMs):
+        # An offline recorder can report an earlier stop after a prompt has timed out.
+        self.stopRequestedMs = endMs
+        self.observerInvites.clear()
+        for prompt in self.prompts.values():
+            if prompt["outcome"] != "answered":
+                prompt["outcome"] = self.unansweredOutcome(prompt, endMs)
+        for participant in self.participants.values():
+            participant.outstanding = None
+        if self.prompts or self.collectionPending:
+            self.saveCollection(prompts=True)
+
+    def unansweredOutcome(self, prompt, nowMs):
+        deadlineMs = prompt["responseDeadlineServerMs"] or prompt["displayDeadlineServerMs"]
+        if self.stopRequestedMs is not None and self.stopRequestedMs < deadlineMs:
+            return "interrupted"
+        if deadlineMs <= nowMs:
+            return "expired" if prompt["display"] else "undelivered"
 
     def handlePrompt(self, participant, eventId, kind, data, receiptMs):
         promptId = data.get("promptId")
@@ -475,26 +619,25 @@ class Session:
                 raise ValueError("Display outside the prompt window.")
             deadlineMs = stamp["serverMs"] + prompt["responseTimeoutMs"]
             prompt.update(display=stamp, responseDeadlineServerMs=deadlineMs)
-            prompt["statuses"].add("displayed")
-            expired = deadlineMs <= receiptMs or self.state != "recording"
-            if expired:
-                prompt["statuses"].add("expired")
-            if participant.outstanding is None and not expired:
+            prompt["outcome"] = self.unansweredOutcome(prompt, receiptMs)
+            if participant.outstanding is None and prompt["outcome"] is None:
                 participant.outstanding = promptId
-            elif participant.outstanding == promptId and expired:
+            elif participant.outstanding == promptId and prompt["outcome"] is not None:
                 participant.outstanding = None
         else:
             value = data.get("value")
             display = prompt["display"]
-            if not number(value) or value not in (0, .25, .5, .75, 1) or not display or "answered" in prompt["statuses"]:
+            if not number(value) or value not in (0, .25, .5, .75, 1) or not display or prompt["outcome"] == "answered":
                 raise ValueError("Invalid prompt response.")
             sameClock = stamp["clockId"] == display["clockId"]
             field = "clientMs" if sameClock else "serverMs"
             latencyMs = stamp[field] - display[field]
             if not 0 <= latencyMs <= prompt["responseTimeoutMs"]:
                 raise ValueError("The response was outside the response window.")
-            self.saveReport(eventId, participant, float(value), display)
-            prompt["statuses"].add("answered")
+            self.saveReport(eventId, participant, float(value), display,
+                            promptGroupId=prompt["promptGroupId"], responseLatencyMs=latencyMs)
+            prompt["outcome"] = "answered"
             if participant.outstanding == promptId:
                 participant.outstanding = None
+        self.saveCollection(prompts=True)
         self.scheduler.changed.set()

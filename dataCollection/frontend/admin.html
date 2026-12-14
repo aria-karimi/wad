@@ -10,10 +10,64 @@
 <body>
 <main>
     <header>
-        <h1>WAD Administrator</h1>
+        <div class="actions">
+            <h1>WAD Administrator</h1>
+            <span id="account" class="muted"></span>
+            <button type="button" id="logout">Log out</button>
+        </div>
         <p id="connection" class="muted" role="status">Connecting…</p>
     </header>
+    <nav class="actions" aria-label="Administration">
+        <button id="sessionsTab" type="button" aria-controls="sessionsPanel newSession" aria-pressed="true">Sessions</button>
+        <button id="dashboardTab" type="button" aria-controls="dashboard" aria-pressed="false" disabled>Dashboard</button>
+        <button id="recordingsTab" type="button" aria-controls="recordingsPanel" aria-pressed="false">Recordings</button>
+    </nav>
     <p id="problem" class="error" role="alert" hidden></p>
+    <section class="panel" id="sessionsPanel">
+        <h2>Active sessions</h2>
+        <p id="sessionsStatus" role="status" class="muted">Loading sessions…</p>
+        <div class="tableScroll" id="sessionsTable" hidden>
+            <table aria-label="Active sessions">
+                <thead>
+                    <tr>
+                        <th scope="col">Lecturer</th>
+                        <th scope="col">Mode</th>
+                        <th scope="col">Owner</th>
+                        <th scope="col">State</th>
+                        <th scope="col">Connected</th>
+                        <th scope="col">Reports</th>
+                        <th scope="col">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="sessionsList"></tbody>
+            </table>
+        </div>
+    </section>
+    <section class="panel" id="recordingsPanel" hidden>
+        <div class="actions">
+            <h2>Recordings</h2>
+            <button id="refreshRecordings" type="button">Refresh</button>
+        </div>
+        <p class="muted">Full ZIP includes audio. Data only includes the session JSON and available CSV files.</p>
+        <p id="recordingsStatus" role="status"></p>
+        <div class="tableScroll" id="recordingsTable" hidden>
+            <table aria-label="Recorded lectures">
+                <thead>
+                    <tr>
+                        <th scope="col">Session (UTC)</th>
+                        <th scope="col">Owner</th>
+                        <th scope="col">Lecturer</th>
+                        <th scope="col">Duration</th>
+                        <th scope="col">Participants</th>
+                        <th scope="col">Reports</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Download</th>
+                    </tr>
+                </thead>
+                <tbody id="recordingsList"></tbody>
+            </table>
+        </div>
+    </section>
     <section class="panel" id="newSession" hidden>
         <h2>New session</h2>
         <form id="newSessionForm">
@@ -36,8 +90,34 @@
             <div class="actions">
                 <input id="lecturerID" type="text" autocomplete="off" required disabled>
                 <button id="start" type="button" class="primary" disabled>Start session</button>
+                <button id="cancel" type="button" class="danger" hidden>Cancel session</button>
                 <button id="stop" type="button" class="danger" disabled>Stop session</button>
             </div>
+            <details id="lectureDetails">
+                <summary>Optional lecture information</summary>
+                <fieldset id="lectureInfo" disabled>
+                    <div class="columns settingsFields">
+                        <div>
+                            <label for="courseID">Course ID</label>
+                            <input id="courseID" type="text" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="lectureTopic">Lecture topic</label>
+                            <input id="lectureTopic" type="text" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="lectureType">Lecture type</label>
+                            <input id="lectureType" type="text" placeholder="e.g. Problem solving" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="estimatedAttendance">Estimated attendance</label>
+                            <input id="estimatedAttendance" type="number" min="0" step="1" autocomplete="off">
+                        </div>
+                    </div>
+                    <label for="sessionNotes">Session notes</label>
+                    <textarea id="sessionNotes" rows="3" autocomplete="off"></textarea>
+                </fieldset>
+            </details>
             <ul id="warnings" class="warnings" aria-label="Warnings"></ul>
         </section>
         <section class="panel">
@@ -45,7 +125,7 @@
             <form id="linksForm">
                 <label for="publicUrl">Public application URL</label>
                 <div class="actions">
-                    <input id="publicUrl" type="url" required placeholder="https://your-tunnel.example" autocomplete="off">
+                    <input id="publicUrl" type="url" required autocomplete="off">
                     <button id="generate" type="submit">Generate QR codes</button>
                 </div>
             </form>
@@ -62,6 +142,29 @@
                 </div>
             </div>
         </section>
+        <details class="panel" id="observers">
+            <summary>Observers</summary>
+            <p class="muted">Register each observer once. Share their QR code privately for this lecture.</p>
+            <label for="observerId">Registered observer</label>
+            <div class="actions">
+                <select id="observerId" disabled></select>
+                <button id="generateObserver" type="button" disabled>Generate QR code</button>
+                <button id="newObserver" type="button" aria-controls="observerForm" aria-expanded="false">Register new</button>
+            </div>
+            <form id="observerForm" hidden>
+                <label for="observerName">Observer name</label>
+                <div class="actions">
+                    <input id="observerName" type="text" autocomplete="off" required>
+                    <button type="submit" class="primary">Register</button>
+                </div>
+            </form>
+            <p id="observerError" class="error" role="alert" hidden></p>
+            <div id="observerCode" hidden>
+                <img id="observerQr" width="240" height="240" alt="Private observer QR code">
+                <a id="observerLink">Open private observer link</a>
+            </div>
+            <p id="observerStatus" role="status" class="muted"></p>
+        </details>
         <section class="panel">
             <h2>Recorder</h2>
             <dl id="recorderSummary" class="summary"></dl>

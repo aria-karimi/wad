@@ -1,7 +1,12 @@
 import {byId, Connection} from "./connection.js";
 import {Clock} from "./clock.js";
 
-const connection = new Connection("participant");
+const observer = location.pathname === "/observer";
+const connection = new Connection(observer ? "observer" : "participant");
+if (observer) {
+    byId("identityInfo").textContent = "You are joining as an observer. The administrator keeps a separate " +
+        "registry linking your name to your identifier across lectures. The lecture files use only your identifier.";
+}
 const clock = new Clock(connection);
 let view;
 let consentPending = false;
@@ -95,6 +100,7 @@ function presentPrompt() {
     displayScheduled = true;
     requestAnimationFrame(() => {
         displayScheduled = false;
+        if (!view) return;
         const timing = clock.stamp();
         const minimumMs = view.settings.minimumIntervalSec * 1000;
         if ((lastDisplayClientMs !== undefined && timing.clientMs - lastDisplayClientMs < minimumMs) ||
@@ -122,7 +128,7 @@ async function keepScreenAwake() {
         document.hidden || !navigator.wakeLock || (wakeLock && !wakeLock.released)) return;
     try {
         wakeLock = await navigator.wakeLock.request("screen");
-        if (view.state !== "recording") await wakeLock.release();
+        if (view?.state !== "recording") await wakeLock.release();
     } catch {
         // Prompts can still appear while the page is visible.
     }
@@ -138,7 +144,8 @@ function render() {
     byId("selfCaught").hidden = !(active && view.mode === "selfCaught" && clock.estimate);
     byId("title").hidden = active;
     let message = "";
-    if (closed) message = "This session has ended. Thank you for taking part. Reload this page for the next lecture.";
+    if (closed) message = "This session has ended. Thank you for taking part. " +
+        (observer ? "Scan your new observer QR code for the next lecture." : "Scan the new participant QR code for the next lecture.");
     else if (view.registered && !active) message = "You’re ready. Please wait for the session to begin.";
     else if (active && !clock.estimate) message = "Synchronizing clocks…";
     else if (active && view.mode === "prompted") message = "Leave this page visible to receive questions.";
@@ -173,6 +180,15 @@ connection.addEventListener("state", ({detail}) => {
 });
 connection.addEventListener("promptCuePreview", () => {
     if (!document.hidden && view?.registered && view.mode === "prompted" && view.state === "waiting") showPromptCue();
+});
+connection.addEventListener("ended", () => {
+    view = null;
+    clearPromptCue();
+    hidePrompt();
+    byId("title").hidden = false;
+    for (const id of ["consent", "selfCaught", "message"]) byId(id).hidden = true;
+    if (wakeLock && !wakeLock.released) void wakeLock.release();
+    updateBackup();
 });
 connection.addEventListener("disconnect", render);
 connection.addEventListener("pending", () => {

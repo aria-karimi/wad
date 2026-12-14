@@ -3,21 +3,27 @@ import io
 import json
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 import qrcode
 import qrcode.image.svg
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from zipstream import ZipStream
+from .downloads import listRecordings, recordingFiles
 from .session import Client, Session, collectionSettings, number, validId
+from .auth import adminLogin, loadAdmins
+from .storage import savePrivateJson
 
 frontendPath = Path(__file__).with_name("frontend")
 logger = logging.getLogger("wad.collection")
 
-def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None):
+def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None, *, owner: str | None = None):
     modes = ("selfCaught", "prompted")
     if mode is not None and mode not in modes:
         raise ValueError("Unknown collection mode.")
@@ -33,49 +39,113 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
             if not number(value) or value <= 0 or (key in ("samples", "audioBitrate", "uploadBlockBytes")
                                                    and type(value) is not int):
                 raise ValueError(f"{section}.{key} must be positive and use the configured type.")
-    tokens = {role: secrets.token_urlsafe(32) for role in ("admin", "recorder")}
+    port = config["server"]["port"]
+    origins = {f"http://{host}:{port}" for host in ("127.0.0.1", "localhost", "[::1]")}
+    publicUrl = config["server"].get("publicUrl", "").rstrip("/")
+    if publicUrl:
+        parts = urlsplit(publicUrl)
+        if publicUrl not in origins and (parts.scheme != "https" or not parts.hostname or parts.username
+                                         or parts.path or parts.query or parts.fragment):
+            raise ValueError("Set server.publicUrl to the HTTPS application origin.")
+        origins.add(publicUrl)
+    storage = config["storage"]
+    retention = storage["retentionHours"] * 3600
+    lifetime = int(config["admin"]["loginHours"] * 3600)
+    if retention <= 0 or lifetime <= 0:
+        raise ValueError("Retention and login times must be positive.")
     sessionConfig = {**config, "selfCaught": collectionSettings("selfCaught", config["selfCaught"]),
                      "prompted": collectionSettings("prompted", {"vibrateOnPrompt": True, **config["prompted"]})}
-    root = recordingsPath or Path(__file__).with_name("recordings")
+    directory = recordingsPath.parent if recordingsPath else frontendPath.parent
+    root = recordingsPath or directory / storage["recordingsPath"]
+    observersPath = directory / storage["observersPath"]
+    adminsPath = directory / storage["adminsPath"]
+    if any(path.resolve().is_relative_to(frontendPath.resolve()) for path in (root, observersPath, adminsPath)):
+        raise ValueError("Store recordings and private registries outside the frontend directory.")
+    observers = json.loads(observersPath.read_text(encoding="utf-8")) if observersPath.exists() else {}
+    if (not isinstance(observers, dict) or not all(validId(uid) for uid in observers.values())
+            or len(set(observers.values())) != len(observers)):
+        raise ValueError(f"Expected unique observer UUIDs in {observersPath}.")
     sessions = {}
-    schedulerTask = None
+    if mode is not None:
+        admins = loadAdmins(adminsPath)
+        if owner is None and len(admins) == 1:
+            owner = next(iter(admins))
+        if owner not in admins:
+            raise ValueError("Choose an existing administrator with --owner USERNAME or create a session after login.")
     clientConfig = {key: config[key] for key in ("connection", "synchronization", "recording")}
     heartbeatSec = config["connection"]["heartbeatIntervalSec"]
 
-    def newSession(mode):
-        session = Session(mode, sessionConfig, root)
+    def newSession(mode, owner):
+        if any(session.owner == owner and session.state != "finished" for session in sessions.values()):
+            raise HTTPException(409, "Finish or cancel your current session first.")
+        session = Session(mode, sessionConfig, root, owner)
         sessions[session.sessionId] = session
+        if mode == "prompted":
+            session.schedulerTask = asyncio.create_task(session.scheduler.run())
         return session
 
-    def startScheduler(session):
-        nonlocal schedulerTask
-        if schedulerTask:
-            schedulerTask.cancel()
-        schedulerTask = asyncio.create_task(session.scheduler.run()) if session.mode == "prompted" else None
+    def retire(session, reason):
+        if session.schedulerTask:
+            session.schedulerTask.cancel()
+        if reason == "cancelled":
+            session.metadata["state"] = reason
+        del sessions[session.sessionId]
+        for client in session.clients.values():
+            client.send({"type": reason})
+
+    async def cleanup():
+        while True:
+            await asyncio.sleep(min(heartbeatSec, retention))
+            for session in list(sessions.values()):
+                if session.retentionStart is None or time.monotonic() - session.retentionStart < retention:
+                    continue
+                if session.collectionPending:
+                    session.saveCollection()
+                if not session.collectionPending:
+                    retire(session, "expired")
 
     @asynccontextmanager
     async def lifespan(app):
-        host = config["server"]["host"]
-        host = f"[{host}]" if ":" in host else host
-        print(f"Administrator: http://{host}:{config['server']['port']}/admin#{tokens['admin']}", flush=True)
-        if app.state.session:
-            print(f"Session {app.state.session.sessionId}", flush=True)
-            startScheduler(app.state.session)
+        for path in root.glob("*/session.json"):
+            try:
+                metadata = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(metadata, dict) and metadata.get("state") in ("starting", "recording", "stopping"):
+                    metadata.update(state="finished", recordingOutcome="interrupted",
+                                    finishReason="Server restarted before recording finished.")
+                    savePrivateJson(path, metadata)
+                    logger.warning("Interrupted recording at %s. Check the phone backup.", path.parent)
+            except (ValueError, OSError):
+                logger.exception("Could not check %s.", path)
+        print(f"Administrator: http://127.0.0.1:{port}/admin", flush=True)
+        if publicUrl:
+            print(f"Public administrator page: {publicUrl}/admin", flush=True)
+        if not adminsPath.exists():
+            print("Create an administrator with python -m dataCollection.auth set USERNAME", flush=True)
+        cleanupTask = asyncio.create_task(cleanup())
+        if mode is not None:
+            session = newSession(mode, owner)
+            print(f"Session {session.sessionId} owned by {owner}", flush=True)
         try:
             yield
         finally:
-            if schedulerTask:
-                schedulerTask.cancel()
-                await asyncio.gather(schedulerTask, return_exceptions=True)
-
-    def authorized(role, token):
-        return (
-            isinstance(token, str) and token.isascii()
-            and secrets.compare_digest(token, tokens[role])
-        )
+            tasks = [cleanupTask, *(session.schedulerTask for session in sessions.values() if session.schedulerTask)]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for session in sessions.values():
+                if session.state == "recording":
+                    session.endReporting(session.now())
+                elif session.collectionPending:
+                    session.saveCollection()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.session = newSession(mode) if mode is not None else None
+    adminName = adminLogin(app, adminsPath, lifetime, origins)
+    app.state.sessions = sessions
+
+    @app.get("/static/admin.html")
+    async def staticAdminPage():
+        return RedirectResponse("/admin")
+
     app.mount("/static", StaticFiles(directory=frontendPath), name="static")
 
     @app.middleware("http")
@@ -91,11 +161,22 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         return response
 
     @app.get("/")
+    @app.get("/observer")
     async def participantPage():
         return FileResponse(frontendPath / "participant.html")
 
+    @app.get("/login")
+    async def loginPage():
+        return FileResponse(frontendPath / "login.html")
+
     @app.get("/admin")
-    async def adminPage():
+    async def adminPage(request: Request):
+        username = adminName(request)
+        if not username:
+            return RedirectResponse("/login", status_code=303)
+        sessionId = request.query_params.get("sessionId")
+        if sessionId and (sessionId not in sessions or sessions[sessionId].owner != username):
+            return RedirectResponse("/admin", status_code=303)
         return FileResponse(frontendPath / "admin.html")
 
     @app.get("/recorder")
@@ -103,34 +184,99 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         return FileResponse(frontendPath / "recorder.html")
 
     def requireAdmin(request: Request):
-        credential = request.headers.get("Authorization", "")
-        if not credential.startswith("Bearer ") or not authorized("admin", credential[7:]):
-            raise HTTPException(403, "Administrator access required.")
+        if (request.method != "GET" or "origin" in request.headers) and request.headers.get("origin") not in origins:
+            raise HTTPException(403, "Invalid origin.")
+        username = adminName(request)
+        if not username:
+            raise HTTPException(401, "Administrator login required.")
+        return username
+
+    def ownedSession(request, sessionId):
+        username = requireAdmin(request)
+        if not isinstance(sessionId, str) or sessionId not in sessions:
+            raise HTTPException(404, "Unknown session.")
+        session = sessions[sessionId]
+        if session.owner != username:
+            raise HTTPException(403, "Only the session owner can manage it.")
+        return session
+
+    @app.get("/recordings")
+    async def recordings(request: Request):
+        requireAdmin(request)
+        return await asyncio.to_thread(listRecordings, root, set(sessions))
+
+    @app.get("/recordings/{sessionId}/download")
+    async def downloadRecording(sessionId: str, request: Request, audio: bool = True):
+        requireAdmin(request)
+        recording = recordingFiles(root, sessionId, sessionId in sessions)
+        if not recording:
+            raise HTTPException(404, "Unknown recording.")
+        metadata, data, audioFiles = recording
+        if metadata.get("state") != "finished":
+            raise HTTPException(409, "Finish the recording before downloading.")
+        if audio and not audioFiles:
+            raise HTTPException(409, "Audio is unavailable. Check the upload or download data only.")
+
+        archive = ZipStream(sized=True)
+        # Snapshot the small files together because late reports can still arrive.
+        for path in data:
+            archive.add(path.read_bytes(), f"{sessionId}/{path.name}")
+        if audio:
+            for path in audioFiles:
+                archive.add_path(path, f"{sessionId}/{path.name}", recurse=False)
+        suffix = "" if audio else "-data"
+        return StreamingResponse(archive, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{sessionId}{suffix}.zip"',
+            "Content-Length": str(len(archive))
+        })
+
+    @app.post("/observers", status_code=201)
+    async def registerObserver(data: dict, request: Request):
+        requireAdmin(request)
+        name = data.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise HTTPException(400, "Enter the observer's name.")
+        name = name.strip()
+        if any(existing.casefold() == name.casefold() for existing in observers):
+            raise HTTPException(409, "That observer is already registered.")
+        observerId = str(uuid4())
+        savePrivateJson(observersPath, {**observers, name: observerId})
+        observers[name] = observerId
+        return {"observers": observers, "observerId": observerId}
+
+    @app.get("/sessions")
+    async def activeSessions(request: Request):
+        username = requireAdmin(request)
+        return {"username": username, "sessions": [
+            {"sessionId": session.sessionId, "owner": session.owner, "mode": session.mode,
+             "lecturerID": session.metadata.get("lecturerID"), "state": session.state,
+             "connectedCount": session.connectedCount, "reportCount": session.reportCount}
+            for session in sessions.values() if session.state != "finished"
+        ]}
 
     @app.post("/sessions", status_code=201)
     async def createSession(data: dict, request: Request):
-        requireAdmin(request)
+        username = requireAdmin(request)
         mode = data.get("mode")
         if mode not in modes:
             raise HTTPException(400, "Choose a collection mode.")
-        current = app.state.session
-        if data.get("sessionId") != (current.sessionId if current else None):
-            raise HTTPException(409, "The current session changed. Reload the dashboard.")
-        if current and current.state != "finished":
-            raise HTTPException(409, "Finish the current session before creating the next one.")
-        session = newSession(mode)
-        app.state.session = session
-        startScheduler(session)
+        session = newSession(mode, username)
         return {"sessionId": session.sessionId}
 
+    @app.post("/sessions/{sessionId}/cancel")
+    async def cancelSession(sessionId: str, request: Request):
+        session = ownedSession(request, sessionId)
+        if session.state != "waiting":
+            raise HTTPException(409, "Only waiting sessions can be cancelled.")
+        retire(session, "cancelled")
+        return {"sessionId": sessionId}
+
     def recordingSession(request: Request, sessionId: str):
-        credential = request.headers.get("Authorization", "")
-        if not credential.startswith("Bearer ") or not authorized("recorder", credential[7:]):
-            raise HTTPException(403, "Assigned recorder access required.")
         session = sessions.get(sessionId)
-        if not session:
-            raise HTTPException(404, "Unknown session.")
-        if session.recorderId is None or request.headers.get("X-Recorder-Id") != session.recorderId:
+        credential = request.headers.get("Authorization", "")
+        if (not session or not session.recorderId or request.headers.get("X-Recorder-Id") != session.recorderId
+                or not credential.isascii() or not secrets.compare_digest(
+                    credential, "Bearer " + session.reconnects[("recorder", session.recorderId)])):
             raise HTTPException(403, "Assigned recorder access required.")
         return session
 
@@ -154,7 +300,12 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         if sha256(body).hexdigest() != request.headers.get("X-Audio-Sha256"):
             raise HTTPException(400, "Audio block checksum does not match.")
         try:
+            if sessions.get(sessionId) is not session:
+                raise HTTPException(409, "The upload period has ended.")
+            previousBytes = session.storage.audioBytes
             session.storage.appendAudio(offset, body)
+            if session.retentionStart is not None and session.storage.audioBytes > previousBytes:
+                session.retentionStart = time.monotonic()
         except ValueError as error:
             raise HTTPException(409, str(error))
         return session.audioProgress()
@@ -172,30 +323,28 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         return session.audioProgress()
 
     @app.post("/qr/{role}")
-    async def qrCode(role: str, request: Request):
-        requireAdmin(request)
-        if role not in ("participant", "recorder"):
+    async def qrCode(role: str, data: dict, request: Request):
+        session = ownedSession(request, data.get("sessionId"))
+        if role not in ("participant", "recorder", "observer"):
             raise HTTPException(404)
-        body = await request.body()
-        if len(body) > 2048:
-            raise HTTPException(400, "URL is too long.")
-        try:
-            data = json.loads(body)
-            url = data["url"]
-            if not isinstance(url, str) or not url.isascii() or any(character.isspace() for character in url):
-                raise ValueError
-            parts = urlsplit(url)
-            parts.port  # Validate an explicitly supplied port.
-            if (not parts.hostname or parts.username is not None or parts.password is not None
-                    or parts.path not in ("", "/") or parts.query or parts.fragment
-                    or not (parts.scheme == "https" or (
-                        parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
-                    ))):
-                raise ValueError
-        except (ValueError, TypeError, KeyError):
-            raise HTTPException(400, "Enter the HTTPS application origin.")
-        origin = f"{parts.scheme}://{parts.netloc}"
-        link = f"{origin}/recorder#{tokens['recorder']}" if role == "recorder" else f"{origin}/"
+        origin = data.get("url")
+        if not isinstance(origin, str) or origin.rstrip("/") not in origins:
+            raise HTTPException(400, "Use the configured public URL or local server address.")
+        origin = origin.rstrip("/")
+        if session.state in ("stopping", "finished"):
+            raise HTTPException(409, "Choose an active session.")
+        if role == "observer":
+            observerId = data.get("observerId")
+            if observerId not in observers.values():
+                raise HTTPException(400, "Select a registered observer.")
+            token = secrets.token_urlsafe(32)
+            session.observerInvites[token] = observerId
+        elif role == "recorder":
+            token = session.recorderToken
+        else:
+            token = session.participantToken
+        path = "/" if role == "participant" else f"/{role}"
+        link = f"{origin}{path}?sessionId={session.sessionId}#{token}"
         qr = qrcode.make(link, image_factory=qrcode.image.svg.SvgPathImage)
         svg = io.BytesIO()
         qr.save(svg)
@@ -205,16 +354,20 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         message = {"type": "welcome", "config": clientConfig, "sessionId": session.sessionId,
                    "clientId": client.clientId, "view": session.view(client)}
         if client.role == "admin":
-            message["publicUrl"] = config["server"].get("publicUrl", "")
+            message["publicUrl"] = publicUrl
+            message["observers"] = observers
         return message
 
     async def sendMessages(ws, client, session):
         while True:
             message = await client.queue.get()
+            if client.role == "admin" and adminName(ws) != session.owner:
+                await ws.close(code=4003)
+                return
             if message["type"] == "clock":
                 message["serverSendMs"] = session.now()
             await ws.send_json(message)
-            if message["type"] == "superseded":
+            if message["type"] in ("cancelled", "expired", "superseded"):
                 await ws.close(code=4001)
                 return
 
@@ -222,10 +375,17 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         while client.connected:
             message = await asyncio.wait_for(ws.receive_json(), heartbeatSec * 3)
             receiptMs = session.now()
+            if client.role == "admin" and adminName(ws) != session.owner:
+                await ws.close(code=4003)
+                return
+            if session.sessionId not in sessions:
+                continue
             if not client.connected or not isinstance(message, dict):
                 return
             kind = message.get("type")
             if kind == "heartbeat":
+                if session.collectionPending:
+                    session.saveCollection()
                 client.send({"type": "heartbeat", "serverMs": receiptMs})
                 if client.role != "participant":
                     client.send(session.view(client))
@@ -250,11 +410,15 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
                     client.send({"type": "rejected", "eventId": eventId, "reason": str(error)})
                 except OSError:
                     logger.exception("Could not save an event.")
+                    if session.state == "waiting":
+                        client.send({"type": "rejected", "eventId": eventId,
+                                     "reason": "Could not start the session. Check server storage and try again."})
+                        continue
                     session.warnings.add("Server storage error. Pending events will retry.")
                     client.send({"type": "retry", "eventId": eventId})
                     session.broadcast()
                 else:
-                    client.send({"type": "ack", "eventId": eventId})
+                    client.send({"type": "retry" if session.collectionPending else "ack", "eventId": eventId})
                     if message.get("kind") == "promptDisplayed":
                         session.broadcastAdmins()
                     else:
@@ -264,10 +428,24 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
 
     @app.websocket("/ws")
     async def websocketRoute(ws: WebSocket):
+        if ws.headers.get("origin") not in origins:
+            await ws.close(code=1008)
+            return
         await ws.accept()
-        session = sessions.get(ws.query_params.get("sessionId")) or app.state.session
-        if session is None:
-            await ws.send_json({"type": "noSession"})
+        role = ws.query_params.get("role")
+        username = adminName(ws) if role == "admin" else None
+        if role == "admin" and not username:
+            await ws.close(code=4003)
+            return
+        sessionId = ws.query_params.get("sessionId")
+        if role == "participant" and not sessionId:
+            available = any(s.state in ("waiting", "starting", "recording") for s in sessions.values())
+            await ws.send_json({"type": "joinRequired" if available else "noSession"})
+            await ws.close()
+            return
+        session = sessions.get(sessionId)
+        if not session or (role == "admin" and session.owner != username):
+            await ws.send_json({"type": "expired"})
             await ws.close()
             return
         client = None
@@ -275,16 +453,35 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         try:
             await ws.send_json({"type": "session", "sessionId": session.sessionId})
             hello = await asyncio.wait_for(ws.receive_json(), heartbeatSec)
-            if not isinstance(hello, dict):
+            if (not isinstance(hello, dict) or hello.get("type") != "hello" or hello.get("role") != role
+                    or role not in ("admin", "participant", "observer", "recorder")
+                    or not validId(hello.get("clockId")) or sessions.get(session.sessionId) is not session):
                 await ws.close(code=1008)
                 return
-            role = hello.get("role")
-            if (hello.get("type") != "hello" or role not in ("participant", "admin", "recorder")
-                    or not validId(hello.get("clientId")) or not validId(hello.get("clockId"))
-                    or (role != "participant" and not authorized(role, hello.get("token")))):
+            clientId = hello.get("clientId")
+            token = hello.get("token")
+            observer = role == "observer"
+            if role == "admin":
+                if adminName(ws) != session.owner:
+                    await ws.close(code=4003)
+                    return
+            elif observer:
+                role = "participant"
+                clientId, reconnectToken = session.observerIdentity(token)
+            elif validId(clientId):
+                invite = session.participantToken if role == "participant" else session.recorderToken
+                reconnectToken = session.reconnects.get((role, clientId))
+                if (clientId in observers.values() or not isinstance(token, str)
+                        or (token != reconnectToken and (token != invite or session.state in ("stopping", "finished")))):
+                    await ws.close(code=1008)
+                    return
+                if not reconnectToken:
+                    reconnectToken = secrets.token_urlsafe(32)
+                    session.reconnects[(role, clientId)] = reconnectToken
+            if not validId(clientId):
                 await ws.close(code=1008)
                 return
-            candidate = Client(role, hello["clientId"], hello["clockId"], asyncio.Queue(maxsize=128))
+            candidate = Client(role, clientId, hello["clockId"], asyncio.Queue(maxsize=128), observer=observer)
             original = session.clients.get(("recorder", candidate.clientId))
             if (role == "recorder" and session.state in ("starting", "recording", "stopping")
                     and original and original.connected and original.clockId == session.recorderClockId
@@ -293,7 +490,10 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
                 return
             session.connect(candidate)
             client = candidate
-            client.send(welcome(client, session))
+            greeting = welcome(client, session)
+            if role != "admin":
+                greeting["reconnectToken"] = reconnectToken
+            client.send(greeting)
             session.broadcast()
             tasks = [asyncio.create_task(sendMessages(ws, client, session)),
                      asyncio.create_task(readMessages(ws, client, session))]

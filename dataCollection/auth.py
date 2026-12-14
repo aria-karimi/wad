@@ -23,15 +23,15 @@ def adminLogin(app, path: Path, lifetime: int, origins: set):
     dummyHash = hasher.hash(secrets.token_urlsafe(32))
     verification = asyncio.Semaphore(2)
 
-    def authenticated(request):
+    def adminName(request):
         token = request.cookies.get(cookie)
         if token not in logins:
-            return False
+            return None
         name, passwordHash, expires = logins[token]
         if expires <= time.monotonic() or loadAdmins(path).get(name) != passwordHash:
             del logins[token]
-            return False
-        return True
+            return None
+        return name
 
     @app.post("/login")
     async def login(data: dict, request: Request, response: Response):
@@ -75,7 +75,7 @@ def adminLogin(app, path: Path, lifetime: int, origins: set):
         logins.pop(request.cookies.get(cookie), None)
         response.delete_cookie(cookie)
 
-    return authenticated
+    return adminName
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Manage WAD administrators.")

@@ -4,21 +4,79 @@ import json
 import os
 from pathlib import Path
 from struct import Struct
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 reportFields = ["eventId", "participantId", "value", "audioRelativeMs", "timingUncertaintyMs"]
+promptedReportFields = ["eventId", "participantId", "promptGroupId", "value", "audioRelativeMs",
+                        "timingUncertaintyMs", "responseLatencyMs"]
+promptFields = ["promptGroupId", "participantId", "issuedRelativeMs", "displayedRelativeMs", "outcome"]
+connectionFields = ["participantId", "event", "audioRelativeMs"]
 wavHeader = Struct("<4sI4s4sIHHIIHHH4sII4sI")
 
+def savePrivateJson(path: Path, data: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile("w", dir=path.parent, prefix=path.stem + ".", suffix=".tmp",
+                            encoding="utf-8", delete=False) as file:
+        temporaryPath = Path(file.name)
+        try:
+            json.dump(data, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        except OSError:
+            temporaryPath.unlink(missing_ok=True)
+            raise
+    temporaryPath.replace(path)
+
 class Storage:
-    def __init__(self, root: Path, sessionId: str, pcm: bool = False):
+    def __init__(self, root: Path, sessionId: str, pcm: bool = False, prompted: bool = False):
         self.path = root / sessionId
-        self.path.mkdir(mode=0o700, parents=True)
         self.audioPath = self.path / "audio.partial"
         self.audioHeaderBytes = wavHeader.size if pcm else 0
         self.audioBytes = 0
         self.audioComplete = False
         self.reportsPath = self.path / "reports.csv"
-        with self.reportsPath.open("w", newline="", encoding="utf-8") as file:
-            csv.writer(file).writerow(reportFields)
+        self.reportFields = promptedReportFields if prompted else reportFields
+
+    def initialize(self, metadata, connections):
+        # Publish the directory only after all initial files have been written.
+        destination = self.path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=destination.parent) as temporary:
+            self.path = Path(temporary)
+            try:
+                self.saveTable("reports.csv", self.reportFields, [])
+                self.saveConnections(connections, None)
+                if metadata["mode"] == "prompted":
+                    self.savePrompts([], None)
+                self.saveSession(metadata)
+                self.path.rename(destination)
+            finally:
+                self.path = destination
+
+    def saveTable(self, name, fields, rows):
+        path = self.path / name
+        temporaryPath = path.with_suffix(".tmp")
+        with temporaryPath.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow(fields)
+            writer.writerows(rows)
+            file.flush()
+            os.fsync(file.fileno())
+        temporaryPath.replace(path)
+
+    def saveConnections(self, connections, audioStart):
+        self.saveTable("connections.csv", connectionFields, (
+            (participantId, event, serverMs - audioStart if audioStart is not None else None)
+            for participantId, event, serverMs in connections
+        ))
+
+    def savePrompts(self, prompts, audioStart):
+        self.saveTable("prompts.csv", promptFields, (
+            (prompt["promptGroupId"], prompt["participantId"], prompt["dispatchServerMs"] - audioStart,
+             prompt["display"]["serverMs"] - audioStart if prompt["display"] else None, prompt["outcome"])
+            for prompt in prompts
+        ))
 
     def appendAudio(self, offset: int, data: bytearray):
         if offset < self.audioBytes and offset + len(data) <= self.audioBytes:
@@ -78,7 +136,7 @@ class Storage:
 
     def appendReport(self, row: dict):
         stream = io.StringIO(newline="")
-        csv.DictWriter(stream, reportFields).writerow(row)
+        csv.DictWriter(stream, self.reportFields).writerow(row)
         with self.reportsPath.open("r+b") as file:
             offset = file.seek(0, os.SEEK_END)
             try:

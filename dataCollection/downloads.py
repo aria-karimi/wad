@@ -67,7 +67,7 @@ def listRecordings(root: Path, retained: set):
             else:
                 status = "Complete"
             recordings.append({
-                "sessionId": sessionId, "lecturerID": metadata.get("lecturerID"),
+                "sessionId": sessionId, "owner": metadata.get("owner"), "lecturerID": metadata.get("lecturerID"),
                 "durationMs": metadata.get("audioEndRelativeMs"), "reports": reports,
                 "registered": stats.get("registered") if isinstance(stats, dict) else None,
                 "reporters": len(reporters) if reports is not None else None,
