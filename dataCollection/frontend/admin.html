@@ -14,11 +14,27 @@
         <p id="connection" class="muted" role="status">Connecting…</p>
     </header>
     <p id="problem" class="error" role="alert" hidden></p>
+    <section class="panel" id="newSession" hidden>
+        <h2>New session</h2>
+        <form id="newSessionForm">
+            <label for="collectionMode">Collection mode</label>
+            <div class="actions">
+                <select id="collectionMode" required>
+                    <option value="" selected disabled>Select a mode</option>
+                    <option value="selfCaught">Self-caught</option>
+                    <option value="prompted">Prompted</option>
+                </select>
+                <button id="createSession" type="submit" class="primary" disabled>Create session</button>
+            </div>
+        </form>
+    </section>
     <div id="dashboard" hidden>
         <section class="panel">
             <h2>Session</h2>
             <dl id="sessionSummary" class="summary"></dl>
+            <label for="lecturerID">Lecturer ID</label>
             <div class="actions">
+                <input id="lecturerID" type="text" autocomplete="off" required disabled>
                 <button id="start" type="button" class="primary" disabled>Start session</button>
                 <button id="stop" type="button" class="danger" disabled>Stop session</button>
             </div>

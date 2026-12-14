@@ -138,7 +138,7 @@ function render() {
     byId("selfCaught").hidden = !(active && view.mode === "selfCaught" && clock.estimate);
     byId("title").hidden = active;
     let message = "";
-    if (closed) message = "This session has ended. Thank you for taking part.";
+    if (closed) message = "This session has ended. Thank you for taking part. Reload this page for the next lecture.";
     else if (view.registered && !active) message = "You’re ready. Please wait for the session to begin.";
     else if (active && !clock.estimate) message = "Synchronizing clocks…";
     else if (active && view.mode === "prompted") message = "Leave this page visible to receive questions.";

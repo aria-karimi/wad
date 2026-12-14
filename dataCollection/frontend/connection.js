@@ -55,9 +55,10 @@ export class Connection extends EventTarget {
             this.setStatus("Open the protected link to connect.");
             return;
         }
-        this.setStatus("Connecting…");
+        if (!this.waitingForSession) this.setStatus("Connecting…");
         const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-        const socket = new WebSocket(`${scheme}//${location.host}/ws`);
+        const query = this.sessionId ? `?sessionId=${encodeURIComponent(this.sessionId)}` : "";
+        const socket = new WebSocket(`${scheme}//${location.host}/ws${query}`);
         this.socket = socket;
         this.lastMessageMs = performance.now();
         const heartbeatMs = (this.config?.connection.heartbeatIntervalSec ?? 10) * 1000;
@@ -75,16 +76,21 @@ export class Connection extends EventTarget {
             if (socket !== this.socket) return;
             this.lastMessageMs = receivedMs;
             const message = JSON.parse(event.data);
-            if (message.type === "session") {
+            if (message.type === "noSession") {
+                this.waitingForSession = true;
+                this.setStatus("Waiting for a session");
+            } else if (message.type === "session") {
+                this.waitingForSession = false;
                 if (this.sessionId && this.sessionId !== message.sessionId) {
                     this.sessionChanged = true;
                     this.setStatus("A new session is running. Reload this page to join it.");
                     socket.close();
                     return;
                 }
-                const key = `wad:identity:${this.role}:${message.sessionId}`;
+                const sessionKey = `wad:identity:${this.role}:${message.sessionId}`;
+                const key = this.role === "participant" ? "wad:identity:participant" : sessionKey;
                 try {
-                    this.clientId = localStorage.getItem(key) || crypto.randomUUID();
+                    this.clientId = localStorage.getItem(key) || localStorage.getItem(sessionKey) || crypto.randomUUID();
                     localStorage.setItem(key, this.clientId);
                 } catch {
                     this.clientId ||= crypto.randomUUID();
@@ -133,7 +139,9 @@ export class Connection extends EventTarget {
             this.setStatus("Access denied. Open the current protected link.");
             return;
         }
-        this.setStatus(code === 4002 ? "Original recorder page connected · waiting" : "Disconnected · reconnecting");
+        if (!this.waitingForSession) {
+            this.setStatus(code === 4002 ? "Original recorder page connected · waiting" : "Disconnected · reconnecting");
+        }
         setTimeout(() => this.connect(), (this.config?.connection.reconnectIntervalSec ?? 2) * 1000);
     }
 

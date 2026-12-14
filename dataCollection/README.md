@@ -5,21 +5,19 @@ Run these commands from the repository root with Python 3.11 or newer. The colle
 ```bash
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m dataCollection.run selfCaught
-# Or, for a different session
-python -m dataCollection.run prompted
+python -m dataCollection.run
 ```
 
-Run one command per lecture session. Keep the process running through recorder finalization and report delivery. The default local address is `http://127.0.0.1:8000`. Use a fresh process for the next lecture.
+Keep the server running between lectures. Choose a mode for each lecture in the admin panel. The default local address is `http://127.0.0.1:8000`.
 
 ## Run a session
 
-1. **Administrator.** Open the administrator link printed in the terminal. Point your HTTPS tunnel at the local address and make sure it forwards WebSockets and HTTP requests, including audio uploads. Enter the tunnel’s HTTPS origin in **Public application URL** and select **Generate QR codes**. Show participants only the participant QR code. Give the protected recorder link or QR code to the recorder operator privately. The admin and recorder credentials are separate and change on every run.
+1. **Administrator.** Open the administrator link printed in the terminal. Under **New session**, choose **Self-caught** or **Prompted** and select **Create session**. Point your HTTPS tunnel at the local address and make sure it forwards WebSockets and HTTP requests, including audio uploads. Enter the tunnel’s HTTPS origin in **Public application URL** and select **Generate QR codes**. Show participants only the participant QR code. Give the protected recorder link or QR code to the recorder operator privately. The admin and recorder links work across sessions while the server is running.
 2. **Recorder.** On the recording phone, open the protected link in a regular browser tab and select **Enable microphone**. Grant permission. Confirm the storage check, clock estimate and ready status. Leave this tab in the foreground, keep the phone powered and screen awake, and avoid phone calls or switching apps during capture.
-3. **Participants.** Scan the participant QR code, read the information and consent, then wait. Use the same browser and site throughout the session. In self-caught mode, tap **I noticed I was distracted** each time you realize you weren’t paying attention. In prompted mode, leave the page visible. The screen briefly turns amber when a question appears, with a short vibration on supported phones if enabled. Answer each prompt about how focused you were just before it appeared. Unanswered prompts can be left blank.
-4. **Administrator.** Verify readiness and participant connections, then select **Start session**. Wait for **recording** before beginning the lecture. Select **Stop session** at the end. If the recorder disconnects, leave its tab open. It continues capturing locally and will finalize when it receives the stop after reconnecting. Use **Emergency stop** on the phone if it cannot reconnect. If the original recorder page has been closed or reloaded, confirm the interruption on the reconnected phone only after checking that the original page has stopped.
+3. **Participants.** Scan the participant QR code, read the information and consent, then wait. Use the same browser and study site for every lecture and keep the site's data to retain your participant ID. In self-caught mode, tap **I noticed I was distracted** each time you realize you weren’t paying attention. In prompted mode, leave the page visible. The screen briefly turns amber when a question appears, with a short vibration on supported phones if enabled. Answer each prompt about how focused you were just before it appeared. Unanswered prompts can be left blank.
+4. **Administrator.** Enter the **Lecturer ID**, verify readiness and participant connections, then select **Start session**. Use the same ID whenever the same lecturer teaches. Wait for **recording** before beginning the lecture. Select **Stop session** at the end. If the recorder disconnects, leave its tab open. It continues capturing locally and will finalize when it receives the stop after reconnecting. Use **Emergency stop** on the phone if it cannot reconnect. If the original recorder page has been closed or reloaded, confirm the interruption on the reconnected phone only after checking that the original page has stopped.
 5. **Recorder.** Keep the tab open until **Audio upload** reads **Complete**. The phone saves each chunk before uploading it. The server checks each upload block’s SHA-256 and byte offset before saving it. If the connection drops, upload resumes from the last byte saved by the server. Check that the laptop's audio plays. The phone still holds the full recording and timing JSON under **Local recordings**. Download them if the upload is incomplete, and keep the phone's copies until you verify the laptop's files.
-6. **Administrator.** Check that the dashboard is finished and give disconnected participants time to reconnect and deliver queued reports. If a participant still sees a storage or delivery error, use **Save pending data** on their device and retain the JSON securely with the session for reconciliation. Then stop the server with Ctrl+C.
+6. **Administrator.** Once the dashboard shows **finished**, choose a mode under **New session** and select **Create session** for the next lecture. Participants can reload or scan the same QR code to join it. Existing pages can still send queued reports and audio for the previous lecture. Keep the recorder’s previous page open until its upload completes before reloading it for the next lecture. If a participant still sees a storage or delivery error, use **Save pending data** on their device and retain the JSON securely with the session for reconciliation. Stop the server with Ctrl+C when you are done collecting.
 
 ## Configuration
 
@@ -44,13 +42,13 @@ Each run creates a directory named by UTC date, time and a random suffix.
 
 | File | Contents |
 | --- | --- |
-| `session.json` | Session ID, mode, collection settings and when they changed, audio start and end estimates and their uncertainty, microphone settings, reporting cutoff and recording outcome. Actual recording interruptions are included when detected. |
+| `session.json` | Session ID, `lecturerID`, mode, collection settings and when they changed, audio start and end estimates and their uncertainty, microphone settings, reporting cutoff and recording outcome. Actual recording interruptions are included when detected. |
 | `reports.csv` | One row per accepted report, with event ID, pseudonymous participant ID, value, estimated audio-relative time and timing uncertainty. |
 | `audio.partial` or `audio.<ext>` | Audio received so far. The server uses the final filename once all recorded bytes arrive and recording has stopped. |
 
 Times ending in `Ms` use milliseconds. The server uses a monotonic timeline. Participant and recorder browsers estimate their offsets from the median of up to three low-RTT samples. Each browser uses its last estimate while offline and synchronizes again on reconnect. `timingUncertaintyMs` combines the uncertainty estimates for the report clock and audio start. Network asymmetry, clock drift, and browser scheduling can add error.
 
-In self-caught sessions, each accepted tap writes one `0.0` row. `audioRelativeMs` estimates when the participant noticed the distraction, relative to audio start. Unreported periods have unknown attention.
+In self-caught sessions, each accepted distraction tap writes `value=1`. `audioRelativeMs` estimates the time of the tap relative to audio start. Unreported periods have unknown attention.
 
 For prompted reports, `audioRelativeMs` refers to the first prompt display, observed at the browser’s rendering callback. Only answered prompts produce rows. Participant counts, connections, and prompt outcomes are available live. Use `reportingEndRelativeMs` from `session.json` to identify offline reports captured after the experiment ended. A null cutoff means the server could not establish one.
 

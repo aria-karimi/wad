@@ -4,6 +4,7 @@ const connection = new Connection("admin");
 let session;
 let receivedMs;
 let command;
+let creatingSession = false;
 let qrUrls = [];
 
 function pairs(id, items) {
@@ -37,7 +38,11 @@ function showSettingsStatus(message) {
 }
 
 function updateControls() {
-    byId("start").disabled = !connection.connected || !!command || session?.state !== "waiting" || !session.recorder.ready;
+    byId("newSession").hidden = !connection.waitingForSession && session?.state !== "finished";
+    byId("createSession").disabled = creatingSession || (!connection.connected && !connection.waitingForSession);
+    const lecturerInput = byId("lecturerID");
+    lecturerInput.disabled = !connection.connected || !!command || session?.state !== "waiting";
+    byId("start").disabled = lecturerInput.disabled || !lecturerInput.value.trim() || !session.recorder.ready;
     byId("stop").disabled = !connection.connected || !!command || !["starting", "recording"].includes(session?.state);
     byId("generate").disabled = !connection.connected;
     byId("previewCue").disabled = !connection.connected || !!command ||
@@ -55,6 +60,7 @@ function updateElapsed() {
 function render() {
     byId("dashboard").hidden = false;
     const recorder = session.recorder;
+    if (session.lecturerID) byId("lecturerID").value = session.lecturerID;
     pairs("sessionSummary", [
         ["Session ID", session.sessionId],
         ["Mode", session.mode === "selfCaught" ? "Self-caught" : "Prompted"],
@@ -124,10 +130,36 @@ for (const type of ["ack", "rejected"]) {
     });
 }
 
+byId("newSessionForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (byId("createSession").disabled) return;
+    creatingSession = true;
+    updateControls();
+    showProblem("");
+    try {
+        const response = await fetch("/sessions", {
+            method: "POST",
+            headers: {Authorization: `Bearer ${connection.token}`, "Content-Type": "application/json"},
+            body: JSON.stringify({mode: byId("collectionMode").value, sessionId: session?.sessionId ?? null})
+        });
+        if (!response.ok) {
+            const result = await response.json();
+            throw new Error(result.detail || "Could not create a session.");
+        }
+        location.reload();
+    } catch (error) {
+        showProblem(error.message);
+        creatingSession = false;
+        updateControls();
+    }
+});
+
+byId("lecturerID").addEventListener("input", updateControls);
 for (const kind of ["start", "stop"]) {
     byId(kind).addEventListener("click", () => {
         showProblem("");
-        command = connection.event(kind);
+        const data = kind === "start" ? {lecturerID: byId("lecturerID").value.trim()} : {};
+        command = connection.event(kind, data);
         updateControls();
     });
 }

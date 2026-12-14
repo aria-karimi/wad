@@ -177,6 +177,7 @@ class Session:
                 warnings.append("Recorder page changed. Check the phone and recover the saved recording.")
             view.update({
                 "participants": participants, "connectedCount": connectedCount,
+                "lecturerID": self.metadata.get("lecturerID"),
                 "reportCount": self.reportCount, "warnings": warnings,
                 "settings": self.settingsHistory[-1]["settings"], "minimumParticipants": minimumParticipants,
                 "recorder": {
@@ -256,11 +257,14 @@ class Session:
                 return
             if self.state != "waiting":
                 raise ValueError("This session cannot be restarted.")
+            lecturerID = data.get("lecturerID")
+            if not isinstance(lecturerID, str) or not lecturerID.strip():
+                raise ValueError("Enter the lecturer ID before starting.")
             recorder = self.clients.get(("recorder", self.recorderId))
             if not (recorder and recorder.connected and recorder.synchronization
                     and recorder.clockId == self.recorderClockId and self.recorderStatus.get("status") == "ready"):
                 raise ValueError("Connect and prepare the recorder before starting.")
-            self.transition("starting")
+            self.transition("starting", lecturerID=lecturerID.strip())
         elif kind == "stop":
             if self.state in ("stopping", "finished"):
                 return
@@ -379,7 +383,7 @@ class Session:
                 field = "clientMs" if stamp["clockId"] == lastTap["clockId"] else "serverMs"
                 if stamp[field] - lastTap[field] < lastTap["cooldownMs"]:
                     raise ValueError("This tap was within the minimum interval.")
-            self.saveReport(eventId, participant, 0.0, stamp)
+            self.saveReport(eventId, participant, 1, stamp)
             cooldownMs = self.settingsHistory[revision]["settings"]["minimumIntervalSec"] * 1000
             participant.lastTap = {**stamp, "eventId": eventId, "cooldownMs": cooldownMs}
         elif self.mode == "prompted" and kind in ("promptDisplayed", "promptAnswered"):
