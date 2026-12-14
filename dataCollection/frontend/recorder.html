@@ -8,7 +8,7 @@
     <script type="module" src="/static/recorder.js"></script>
 </head>
 <body>
-<main>
+<main class="recorder">
     <header>
         <h1>WAD Recorder</h1>
         <p id="connection" class="muted" role="status">Connecting…</p>
@@ -23,22 +23,25 @@
             <dt>Clock</dt><dd id="clockStatus">Awaiting sync</dd>
             <dt>Elapsed</dt><dd id="elapsed">00:00:00</dd>
             <dt>Saved audio</dt><dd id="saved">0 bytes</dd>
-            <dt>Audio upload</dt><dd id="upload">Waiting for recording</dd>
             <dt>Storage</dt><dd id="storage">Not checked</dd>
             <dt>Screen wake lock</dt><dd id="screen">Inactive</dd>
         </dl>
-        <div class="actions" id="uploadControls" hidden>
-            <button type="button" id="pauseUpload">Pause upload</button>
-            <button type="button" id="retryUpload">Retry upload</button>
-            <button type="button" id="cancelUpload" class="danger">Cancel upload</button>
-        </div>
-        <p id="backupNotice" class="warnings" role="alert" hidden>After recording stops, download the audio and timing JSON separately from <strong>Local recordings</strong> on this device. Keep both files until the server copy is verified.</p>
         <div class="actions">
-            <button id="prepare" type="button" class="primary" disabled>Enable microphone</button>
+            <button id="prepare" type="button" class="primary" disabled hidden>Enable microphone</button>
             <button id="emergency" type="button" class="danger" hidden>Emergency stop</button>
             <button id="recover" type="button" hidden>Confirm recording was interrupted</button>
         </div>
         <p id="problem" class="error" role="alert" hidden></p>
+    </section>
+    <section class="panel" id="uploadPanel" hidden>
+        <h2>Audio upload</h2>
+        <p id="upload" role="status">Waiting for audio</p>
+        <div class="actions" id="uploadControls">
+            <button type="button" id="pauseUpload" hidden>Pause upload</button>
+            <button type="button" id="retryUpload" hidden>Retry upload</button>
+            <button type="button" id="cancelUpload" class="danger">Cancel upload</button>
+        </div>
+        <p id="backupNotice" class="warnings" role="alert" hidden>After recording stops, download the audio and timing JSON separately from <strong>Local recordings</strong> on this device. Keep both files until the server copy is verified.</p>
     </section>
     <section class="panel">
         <h2>Local recordings</h2>

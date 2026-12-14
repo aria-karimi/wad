@@ -19,20 +19,31 @@ def pcmHeader(totalBytes):
     return wavHeader.pack(b"RIFF", totalBytes + wavHeader.size - 8, b"WAVE", b"fmt ", 18,
                           3, 1, 48000, 192000, 4, 32, 0, b"fact", 4, totalBytes // 4, b"data", totalBytes)
 
-def savePrivateJson(path: Path, data: dict):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile("w", dir=path.parent, prefix=path.stem + ".", suffix=".tmp",
-                            encoding="utf-8", delete=False) as file:
-        temporaryPath = Path(file.name)
-        try:
-            json.dump(data, file, ensure_ascii=False, indent=2)
+def saveJson(path: Path, data: dict, *, private=False):
+    if private:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        file = NamedTemporaryFile("w", dir=path.parent, prefix=path.stem + ".", suffix=".tmp",
+                                  encoding="utf-8", delete=False)
+    else:
+        file = path.with_suffix(".tmp").open("w", encoding="utf-8")
+    temporaryPath = Path(file.name)
+    try:
+        with file:
+            json.dump(data, file, ensure_ascii=not private, indent=2, allow_nan=False)
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
-        except OSError:
-            temporaryPath.unlink(missing_ok=True)
-            raise
-    temporaryPath.replace(path)
+        temporaryPath.replace(path)
+    finally:
+        temporaryPath.unlink(missing_ok=True)
+    directoryFd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directoryFd)
+    finally:
+        os.close(directoryFd)
+
+def savePrivateJson(path: Path, data: dict):
+    saveJson(path, data, private=True)
 
 class Storage:
     def __init__(self, root: Path, sessionId: str, pcm: bool = False, prompted: bool = False):
@@ -153,19 +164,7 @@ class Storage:
         self.audioComplete = True
 
     def saveSession(self, data: dict):
-        path = self.path / "session.json"
-        temporaryPath = path.with_suffix(".tmp")
-        with temporaryPath.open("w", encoding="utf-8") as file:
-            json.dump(data, file, indent=2, allow_nan=False)
-            file.write("\n")
-            file.flush()
-            os.fsync(file.fileno())
-        temporaryPath.replace(path)
-        directoryFd = os.open(self.path, os.O_RDONLY)
-        try:
-            os.fsync(directoryFd)
-        finally:
-            os.close(directoryFd)
+        saveJson(self.path / "session.json", data)
 
     def appendReport(self, row: dict):
         stream = io.StringIO(newline="")

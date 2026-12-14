@@ -9,9 +9,10 @@ if (observer) {
 }
 const clock = new Clock(connection);
 const codeForm = byId("codeForm");
-codeForm.hidden = observer || !!connection.sessionId;
+codeForm.hidden = observer || !!connection.clientId;
 byId("connection").hidden = !codeForm.hidden;
 let view;
+let finishing = false;
 let consentPending = false;
 let lastTap;
 let tapTimer;
@@ -45,14 +46,36 @@ function showProblem(message) {
     updateBackup();
 }
 
+async function finishParticipation() {
+    const {sessionId, clientId} = connection;
+    finishing = true;
+    try {
+        await fetch("/participant/finish", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({sessionId, clientId}), signal: AbortSignal.timeout(5000)
+        });
+    } catch {
+        // An unreachable server will expire the credential with the session.
+    }
+    if (connection.sessionId === sessionId) {
+        connection.endSession("");
+        byId("message").hidden = false;
+    }
+    finishing = false;
+}
+
 function updateBackup() {
     const pending = connection.pending(false);
-    const sending = !byId("anotherSession").hidden && pending.some(item =>
-        item.sessionId === connection.sessionId && item.clientId === connection.clientId && !item.rejected);
-    byId("anotherSession").disabled = sending;
+    const needsRecovery = pending.some(item => item.rejected || item.sessionId !== connection.sessionId);
+    const deliveryProblem = !connection.connected || !byId("problem").hidden;
+    byId("backup").hidden = !needsRecovery && !(pending.length && deliveryProblem);
+}
+
+function checkDelivery() {
+    const closed = ["stopping", "finished"].includes(view?.state);
+    const sending = closed && connection.pending().some(item => !item.rejected);
     byId("delivery").hidden = !sending;
-    byId("backup").hidden = !pending.some(item => item.rejected || item.sessionId !== connection.sessionId) &&
-        (connection.connected && byId("problem").hidden || !pending.length);
+    if (!observer && closed && !sending && connection.connected && !finishing) void finishParticipation();
 }
 
 function remainingTapMs(timing) {
@@ -83,6 +106,7 @@ function renderTap() {
 
 function hidePrompt() {
     clearTimeout(expiryTimer);
+    if (activePrompt?.preview) clearPromptCue();
     activePrompt = null;
     byId("prompt").hidden = true;
 }
@@ -92,10 +116,19 @@ function clearPromptCue() {
     document.documentElement.classList.remove("promptCue");
 }
 
-function showPromptCue() {
+function showPrompt(timeoutMs, promptId = null) {
+    byId("prompt").hidden = false;
+    const displayed = promptId ? clock.stamp() : null;
+    activePrompt = {promptId, preview: !promptId, displayed, timeoutMs, wallDeadlineMs: Date.now() + timeoutMs};
     clearTimeout(cueTimer);
     document.documentElement.classList.add("promptCue");
     cueTimer = setTimeout(clearPromptCue, 1200);
+    expiryTimer = setTimeout(() => {
+        hidePrompt();
+        render();
+    }, timeoutMs);
+    byId("question").focus({preventScroll: true});
+    if (view.settings.vibrateOnPrompt) navigator.vibrate?.(150);
 }
 
 function presentPrompt() {
@@ -115,18 +148,11 @@ function presentPrompt() {
             view.prompt?.promptId !== prompt.promptId || view.prompt.display || activePrompt ||
             timing.serverMs + timing.uncertaintyMs >= prompt.displayDeadlineServerMs) return;
 
-        byId("prompt").hidden = false;
-        const displayed = clock.stamp();
-        showPromptCue();
-        const timeoutMs = prompt.responseTimeoutMs;
-        activePrompt = {promptId: prompt.promptId, displayed, timeoutMs, wallDeadlineMs: Date.now() + timeoutMs};
-        lastDisplayClientMs = displayed.clientMs;
+        showPrompt(prompt.responseTimeoutMs, prompt.promptId);
+        lastDisplayClientMs = activePrompt.displayed.clientMs;
         lastPromptId = prompt.promptId;
-        connection.event("promptDisplayed", {promptId: prompt.promptId, timing: displayed});
+        connection.event("promptDisplayed", {promptId: prompt.promptId, timing: activePrompt.displayed});
         saveLocal("lastPromptId", lastPromptId);
-        expiryTimer = setTimeout(hidePrompt, timeoutMs);
-        byId("question").focus({preventScroll: true});
-        if (view.settings.vibrateOnPrompt) navigator.vibrate?.(150);
     });
 }
 
@@ -144,23 +170,23 @@ async function keepScreenAwake() {
 function render() {
     if (!view) return;
     const active = view.state === "recording" && view.registered && !connection.superseded && !connection.sessionChanged;
-    if (activePrompt && Date.now() > activePrompt.wallDeadlineMs) hidePrompt();
+    if (activePrompt && (Date.now() >= activePrompt.wallDeadlineMs ||
+        (activePrompt.preview ? view.state !== "waiting" : !active))) hidePrompt();
+    const participating = active || !!activePrompt?.preview;
     const closed = ["stopping", "finished"].includes(view.state);
     byId("consent").hidden = view.registered || closed;
     byId("join").disabled = consentPending || !connection.connected;
     byId("selfCaught").hidden = !(active && view.mode === "selfCaught" && clock.estimate);
-    byId("title").hidden = active;
+    byId("title").hidden = participating;
     let message = "";
-    byId("anotherSession").hidden = observer || !closed;
     if (closed) message = "This session has ended. Thank you for taking part." +
         (observer ? " Scan your new observer QR code for the next lecture." : "");
-    else if (view.registered && !active) message = "You’re ready. Please wait for the session to begin.";
+    else if (view.registered && !participating) message = "You’re ready. Please wait for the session to begin.";
     else if (active && !clock.estimate) message = "Synchronizing clocks…";
-    else if (active && view.mode === "prompted") message = "Leave this page visible to receive questions.";
+    else if (participating && view.mode === "prompted") message = "Leave this page visible to receive questions.";
     byId("message").textContent = message;
     byId("message").hidden = !message;
     renderTap();
-    if (!active && activePrompt) hidePrompt();
     if (closed && wakeLock && !wakeLock.released) void wakeLock.release();
     if (active && view.mode === "prompted") {
         presentPrompt();
@@ -187,16 +213,21 @@ connection.addEventListener("welcome", ({detail}) => {
 connection.addEventListener("state", ({detail}) => {
     view = detail;
     render();
+    checkDelivery();
 });
-connection.addEventListener("promptCuePreview", () => {
-    if (!document.hidden && view?.registered && view.mode === "prompted" && view.state === "waiting") showPromptCue();
+connection.addEventListener("previewPrompt", () => {
+    if (!view?.registered || view.mode !== "prompted" || view.state !== "waiting") return;
+    hidePrompt();
+    showPrompt(view.settings.responseTimeoutSec * 1000);
+    render();
 });
 connection.addEventListener("ended", ({detail}) => {
     view = null;
+    byId("delivery").hidden = true;
     clearPromptCue();
     hidePrompt();
     byId("title").hidden = false;
-    for (const id of ["consent", "selfCaught", "message", "anotherSession"]) byId(id).hidden = true;
+    for (const id of ["consent", "selfCaught", "message"]) byId(id).hidden = true;
     if (!observer) {
         lastDisplayClientMs = undefined;
         clock.estimate = null;
@@ -213,6 +244,7 @@ connection.addEventListener("ended", ({detail}) => {
 connection.addEventListener("disconnect", render);
 connection.addEventListener("pending", () => {
     updateBackup();
+    checkDelivery();
     renderTap();
 });
 connection.addEventListener("problem", ({detail}) => showProblem(detail));
@@ -231,11 +263,11 @@ codeForm.addEventListener("submit", event => {
     event.preventDefault();
     if (observer || byId("submitCode").disabled) return;
     byId("submitCode").disabled = true;
+    byId("message").hidden = true;
     byId("problem").hidden = true;
     byId("connection").hidden = false;
-    connection.join(byId("joinCode").value);
+    void connection.join(byId("joinCode").value);
 });
-byId("anotherSession").addEventListener("click", () => connection.endSession(""));
 updateBackup();
 byId("backup").addEventListener("click", () => connection.exportPending());
 byId("join").addEventListener("click", () => {
@@ -255,7 +287,13 @@ byId("reportDistraction").addEventListener("click", event => {
 });
 byId("responses").addEventListener("click", event => {
     const button = event.target.closest("button[data-value]");
-    if (!button || !activePrompt || document.hidden || view.state !== "recording") return;
+    if (!button || !activePrompt || document.hidden) return;
+    if (activePrompt.preview) {
+        hidePrompt();
+        render();
+        return;
+    }
+    if (view.state !== "recording") return;
     const at = interactionTime(event);
     const {promptId, displayed, timeoutMs, wallDeadlineMs} = activePrompt;
     if (Date.now() <= wallDeadlineMs && at >= displayed.clientMs && at - displayed.clientMs <= timeoutMs) {

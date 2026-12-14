@@ -35,14 +35,13 @@ def lectureInfo(data):
     return info
 
 def collectionSettings(mode, data):
-    fields = {"minimumIntervalSec": (1000, "Minimum interval")}
+    fields = {"minimumIntervalSec": "Minimum interval"}
     if mode == "prompted":
-        fields.update(averagePromptIntervalMin=(60000, "Average time between prompts"),
-                      responseTimeoutSec=(1000, "Response timeout"))
+        fields.update(averagePromptIntervalSec="Average time between prompts", responseTimeoutSec="Response timeout")
     settings = {}
-    for key, (scale, label) in fields.items():
+    for key, label in fields.items():
         value = data.get(key)
-        if not number(value) or not 1 <= value * scale <= 2147483647:
+        if not number(value) or not 1 <= value * 1000 <= 2147483647:
             raise ValueError(f"{label} must be between 1 millisecond and 24.8 days.")
         settings[key] = value
     if mode == "prompted":
@@ -240,19 +239,20 @@ class Session:
                 self.logConnection(client.clientId, "disconnected", self.now())
         self.scheduler.changed.set()
 
+    @property
+    def recorder(self):
+        return self.clients.get(("recorder", self.recorderId))
+
+    def recorderReady(self):
+        recorder = self.recorder
+        return bool(recorder and recorder.connected and recorder.synchronization is not None
+                    and recorder.clockId == self.recorderClockId and self.recorderStatus.get("status") == "ready")
+
     def view(self, client: Client):
-        nowMs = self.now()
-        endMs = self.recordingEnd if self.recordingEnd is not None else nowMs
-        if self.state == "finished" and self.recordingEnd is None and self.audioStart is not None:
-            durationMs = self.recorderStatus.get("elapsedMs", 0)
-            endMs = self.audioStart + (durationMs if number(durationMs) else 0)
-        view = {
-            "type": "state", "sessionId": self.sessionId, "mode": self.mode,
-            "state": self.state, "serverMs": nowMs,
-            "elapsedMs": max(0, endMs - self.audioStart) if self.audioStart is not None else 0
-        }
+        view = {"type": "state", "state": self.state}
         if client.role == "participant":
             participant = self.participants.get(client.clientId)
+            view["mode"] = self.mode
             view["registered"] = participant is not None
             view["settings"] = self.settingsHistory[-1]["settings"]
             view["settingsRevision"] = len(self.settingsHistory) - 1
@@ -266,51 +266,54 @@ class Session:
             view["originalPage"] = client.clockId == self.recorderClockId
             view["upload"] = self.audioProgress()
         else:
-            recorder = self.clients.get(("recorder", self.recorderId))
-            recorderConnected = bool(recorder and recorder.connected)
-            recorderReady = (
-                recorderConnected and recorder.synchronization is not None
-                and recorder.clockId == self.recorderClockId
-                and self.recorderStatus.get("status") == "ready"
-            )
-            participants = [{
-                "participantId": participant.participantId,
-                "connected": bool(participant.client and participant.client.connected),
-                "synchronization": self.syncSummary(participant.client)
-            } for participant in self.participants.values()]
-            connectedCount = sum(participant["connected"] for participant in participants)
-            warnings = sorted(self.warnings)
-            try:
-                directory = self.root
-                while not directory.exists() and directory != directory.parent:
-                    directory = directory.parent
-                freeBytes = shutil.disk_usage(directory).free
-                if freeBytes < self.minimumBytes:
-                    warnings.append("Low server storage. Free space is below twice the expected recording size.")
-            except OSError:
-                freeBytes = None
-                warnings.append("Cannot check server storage.")
-            minimumParticipants = self.scheduler.minimumParticipants()
-            if self.mode == "prompted" and connectedCount < minimumParticipants:
-                warnings.append(f"The target prompt rate needs at least {minimumParticipants} connected participants. "
-                                "You can start anyway. Prompts may arrive less often.")
-            if self.state in ("starting", "recording", "stopping") and not recorderConnected:
-                warnings.append("Recorder disconnected. Check the phone before assuming recording has stopped.")
-            if recorderConnected and self.state in ("starting", "recording", "stopping") and recorder.clockId != self.recorderClockId:
-                warnings.append("Recorder page changed. Check the phone and recover the saved recording.")
-            view.update({
-                "participants": participants, "connectedCount": connectedCount,
-                "owner": self.owner, "joinCode": self.joinCode, "lecturerID": self.metadata.get("lecturerID"),
-                "lectureInfo": self.metadata.get("lectureInfo"),
-                "reportCount": self.reportCount, "warnings": warnings, "freeBytes": freeBytes,
-                "settings": self.settingsHistory[-1]["settings"], "minimumParticipants": minimumParticipants,
-                "recorder": {
-                    **self.recorderStatus, "connected": recorderConnected,
-                    "ready": recorderReady, "synchronization": self.syncSummary(recorder), "upload": self.audioProgress()
-                },
-                "promptStats": self.metadata.get("promptStats", {})
-            })
+            view.update(self.adminView())
         return view
+
+    def adminView(self):
+        endMs = self.recordingEnd if self.recordingEnd is not None else self.now()
+        if self.state == "finished" and self.recordingEnd is None and self.audioStart is not None:
+            endMs = self.audioStart + self.recorderStatus.get("elapsedMs", 0)
+        elapsedMs = max(0, endMs - self.audioStart) if self.audioStart is not None else 0
+        recorder = self.recorder
+        recorderConnected = bool(recorder and recorder.connected)
+        participants = [{
+            "participantId": participant.participantId,
+            "connected": bool(participant.client and participant.client.connected),
+            "synchronization": self.syncSummary(participant.client)
+        } for participant in self.participants.values()]
+        connectedCount = sum(participant["connected"] for participant in participants)
+        warnings = sorted(self.warnings)
+        try:
+            directory = self.root
+            while not directory.exists() and directory != directory.parent:
+                directory = directory.parent
+            freeBytes = shutil.disk_usage(directory).free
+            if freeBytes < self.minimumBytes:
+                warnings.append("Low server storage. Free space is below twice the expected recording size.")
+        except OSError:
+            freeBytes = None
+            warnings.append("Cannot check server storage.")
+        minimumParticipants = self.scheduler.minimumParticipants()
+        if self.mode == "prompted" and self.state not in ("stopping", "finished") and connectedCount < minimumParticipants:
+            warnings.append(f"The target prompt rate needs at least {minimumParticipants} connected participants. "
+                            "You can start anyway. Prompts may arrive less often.")
+        if self.state in ("starting", "recording", "stopping") and not recorderConnected:
+            warnings.append("Recorder disconnected. Check the phone before assuming recording has stopped.")
+        if recorderConnected and self.state in ("starting", "recording", "stopping") and recorder.clockId != self.recorderClockId:
+            warnings.append("Recorder page changed. Check the phone and recover the saved recording.")
+        return {
+            "sessionId": self.sessionId, "mode": self.mode, "elapsedMs": elapsedMs,
+            "participants": participants, "connectedCount": connectedCount,
+            "owner": self.owner, "joinCode": self.joinCode, "lecturerID": self.metadata.get("lecturerID"),
+            "lectureInfo": self.metadata.get("lectureInfo"), "finishReason": self.metadata.get("finishReason"),
+            "reportCount": self.reportCount, "warnings": warnings, "freeBytes": freeBytes,
+            "settings": self.settingsHistory[-1]["settings"], "minimumParticipants": minimumParticipants,
+            "recorder": {
+                **self.recorderStatus, "connected": recorderConnected,
+                "ready": self.recorderReady(), "synchronization": self.syncSummary(recorder), "upload": self.audioProgress()
+            },
+            "promptStats": self.metadata.get("promptStats", {})
+        }
 
     @staticmethod
     def syncSummary(client: Client | None):
@@ -321,14 +324,14 @@ class Session:
             if client.connected:
                 client.send(self.view(client))
 
-    def previewPromptCue(self):
+    def previewPrompt(self):
         if self.mode != "prompted" or self.state != "waiting":
-            raise ValueError("The visual cue preview is available before a prompted session starts.")
+            raise ValueError("The prompt preview is available before a prompted session starts.")
         count = 0
         for participant in self.participants.values():
             client = participant.client
             if client and client.connected:
-                client.send({"type": "promptCuePreview"})
+                client.send({"type": "previewPrompt"})
                 count += client.connected
         return count
 
@@ -383,9 +386,7 @@ class Session:
             lecturerID = data.get("lecturerID")
             if not isinstance(lecturerID, str) or not lecturerID.strip():
                 raise ValueError("Enter the lecturer ID before starting.")
-            recorder = self.clients.get(("recorder", self.recorderId))
-            if not (recorder and recorder.connected and recorder.synchronization
-                    and recorder.clockId == self.recorderClockId and self.recorderStatus.get("status") == "ready"):
+            if not self.recorderReady():
                 raise ValueError("Connect and prepare the recorder before starting.")
             self.transition("starting", lecturerID=lecturerID.strip(),
                             lectureInfo=lectureInfo(data.get("lectureInfo", {})))
@@ -414,8 +415,7 @@ class Session:
         if (client.role != "recorder" or client.clientId != self.recorderId
                 or client.clockId != self.recorderClockId or self.state == "finished"):
             return
-        self.recorderStatus.update({key: data[key] for key in ("elapsedMs", "bytes", "chunks")
-                                    if number(data.get(key)) and data[key] >= 0})
+        self.saveRecorderProgress(data)
         self.broadcastAdmins()
 
     def handleRecorder(self, client, kind, data):
@@ -424,7 +424,7 @@ class Session:
                 raise ValueError("The session is already underway.")
             if data.get("clockId") != client.clockId:
                 return
-            other = self.clients.get(("recorder", self.recorderId))
+            other = self.recorder
             if self.recorderId not in (None, client.clientId) and other and other.connected:
                 raise ValueError("Another recorder is already prepared.")
             self.recorderId, self.recorderClockId = client.clientId, client.clockId
@@ -443,11 +443,12 @@ class Session:
         if kind == "cancelUpload":
             self.cancelUpload()
         elif kind == "pauseUpload":
-            if (self.state == "waiting" or self.metadata["uploadSource"] != "recorder"
-                    or self.metadata["uploadStatus"] in ("failed", "complete") or type(data.get("paused")) is not bool):
+            paused = data.get("paused")
+            expected = "uploading" if paused else "paused"
+            if (type(paused) is not bool or self.metadata["uploadSource"] != "recorder"
+                    or self.metadata["uploadStatus"] != expected):
                 raise ValueError("This upload cannot be paused or resumed.")
-            status = "uploading" if self.storage.audioBytes else "pending"
-            self.transition(self.state, uploadStatus="paused" if data["paused"] else status)
+            self.transition(self.state, uploadStatus="paused" if paused else "uploading")
         elif kind == "recorderStarted":
             stamp = self.timing(data.get("timing"))
             if (self.audioStart is not None or self.state not in ("starting", "stopping")
@@ -466,29 +467,7 @@ class Session:
                 return
             if self.state not in ("starting", "recording", "stopping"):
                 raise ValueError("The recorder has no active session.")
-            stamp = self.timing(data["timing"]) if data.get("timing") is not None else None
-            recordingEnd = stamp["serverMs"] if stamp else None
-            endTimes = [timeMs for timeMs in (recordingEnd, self.stopRequestedMs) if timeMs is not None]
-            cutoff = min(endTimes) - self.audioStart if endTimes and self.audioStart is not None else None
-            outcome = "interrupted" if data.get("status") == "interrupted" else "finished"
-            reason = data.get("reason")
-            details = {"finishReason": reason} if outcome == "interrupted" and isinstance(reason, str) else {}
-            if outcome == "finished" and type(data.get("bytes")) is int and data["bytes"] > 0:
-                details["recordedBytes"] = data["bytes"]
-            if data.get("canUpload") is False:
-                self.storage.discardAudio()
-                details["uploadStatus"] = "failed"
-            if stamp and self.audioStart is not None:
-                details.update(audioEndRelativeMs=recordingEnd - self.audioStart,
-                               audioEndUncertaintyMs=stamp["uncertaintyMs"] + self.metadata["audioStartUncertaintyMs"])
-            self.transition("finished", recordingOutcome=outcome, reportingEndRelativeMs=cutoff, **details)
-            self.recordingEnd = recordingEnd
-            self.endReporting(min(endTimes) if endTimes else self.now())
-            self.recorderStatus.update({key: data[key] for key in ("bytes", "chunks", "elapsedMs")
-                                        if number(data.get(key)) and data[key] >= 0})
-            self.recorderStatus["status"] = outcome
-            if details:
-                self.warnings.add(reason)
+            self.finishRecording(data)
         elif kind == "recorderIssue":
             stamp = self.timing(data.get("timing"))
             reason = data.get("reason")
@@ -498,6 +477,39 @@ class Session:
         else:
             raise ValueError("Unknown recorder event.")
         self.scheduler.changed.set()
+
+    def saveRecorderProgress(self, data):
+        for key in ("bytes", "chunks", "elapsedMs"):
+            value = data.get(key)
+            if number(value) and value >= 0:
+                self.recorderStatus[key] = value
+
+    def finishRecording(self, data):
+        stamp = self.timing(data["timing"]) if data.get("timing") is not None else None
+        recordingEnd = stamp["serverMs"] if stamp else None
+        endTimes = [timeMs for timeMs in (recordingEnd, self.stopRequestedMs) if timeMs is not None]
+        reportingEnd = min(endTimes) if endTimes else None
+        cutoff = reportingEnd - self.audioStart if reportingEnd is not None and self.audioStart is not None else None
+        outcome = "interrupted" if data.get("status") == "interrupted" else "finished"
+        reason = data.get("reason")
+        details = {}
+        if reason == "emergencyLocalStop" or (outcome == "interrupted" and isinstance(reason, str)):
+            details["finishReason"] = reason
+        if outcome == "finished" and type(data.get("bytes")) is int and data["bytes"] > 0:
+            details["recordedBytes"] = data["bytes"]
+        if data.get("canUpload") is False:
+            self.storage.discardAudio()
+            details["uploadStatus"] = "failed"
+        if stamp and self.audioStart is not None:
+            details.update(audioEndRelativeMs=recordingEnd - self.audioStart,
+                           audioEndUncertaintyMs=stamp["uncertaintyMs"] + self.metadata["audioStartUncertaintyMs"])
+        self.transition("finished", recordingOutcome=outcome, reportingEndRelativeMs=cutoff, **details)
+        self.recordingEnd = recordingEnd
+        self.endReporting(reportingEnd if reportingEnd is not None else self.now())
+        self.saveRecorderProgress(data)
+        self.recorderStatus["status"] = outcome
+        if outcome == "interrupted" and reason and isinstance(reason, str) and reason != "emergencyLocalStop":
+            self.warnings.add(reason)
 
     def handleParticipant(self, client, eventId, kind, data, receiptMs):
         participant = self.participants.get(client.clientId)
@@ -571,7 +583,7 @@ class Session:
     @staticmethod
     def promptView(prompt):
         return {key: prompt[key] for key in (
-            "promptId", "dispatchServerMs", "displayDeadlineServerMs", "responseDeadlineServerMs", "responseTimeoutMs", "display"
+            "promptId", "displayDeadlineServerMs", "responseTimeoutMs", "display"
         )}
 
     def issuePrompts(self, participants, nowMs):

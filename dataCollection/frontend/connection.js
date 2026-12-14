@@ -19,6 +19,22 @@ export function duration(ms) {
         .map(value => String(value).padStart(2, "0")).join(":");
 }
 
+export function mb(bytes) {
+    return Number.isFinite(bytes) ? `${(bytes / 1e6).toFixed(1)} MB` : "Unavailable";
+}
+
+export async function post(path, data = {}) {
+    const response = await fetch(path, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(data)
+    });
+    if (response.status === 401) location.replace("/login");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Request failed.");
+    return result;
+}
+
 export class Connection extends EventTarget {
     constructor(role) {
         super();
@@ -31,33 +47,30 @@ export class Connection extends EventTarget {
         this.order = Date.now();
         if (role === "participant") {
             if (location.search || location.hash) history.replaceState(null, "", "/");
-            this.accessKey = "wad:access:participant";
             try {
-                const access = JSON.parse(sessionStorage.getItem(this.accessKey));
-                if (!access?.token || !access.sessionId || !access.clientId) return;
-                this.sessionId = access.sessionId;
-                this.clientId = access.clientId;
-                this.token = access.token;
+                this.clientId = localStorage.getItem("wad:identity:participant");
             } catch {
                 return;
             }
+            if (!this.clientId) return;
         } else {
-            const fragment = location.hash.slice(1);
             this.sessionId = new URLSearchParams(location.search).get("sessionId");
-            this.accessKey = `wad:access:${role}:${this.sessionId}`;
-            if (role !== "admin" && this.sessionId) {
-                this.token = fragment;
-                try {
-                    if (fragment) sessionStorage.setItem(this.accessKey, fragment);
-                    else this.token = sessionStorage.getItem(this.accessKey);
-                } catch {
-                    // The link still works until this tab is reloaded.
-                }
-            }
-            if (fragment) history.replaceState(null, "", location.pathname + location.search);
             if (role === "admin" && !this.sessionId) return;
+            if (role !== "admin") this.readInvitation();
         }
         setTimeout(() => this.connect(), 0);
+    }
+
+    readInvitation() {
+        this.accessKey = `wad:access:${this.role}:${this.sessionId}`;
+        this.token = location.hash.slice(1);
+        if (this.token) history.replaceState(null, "", location.pathname + location.search);
+        try {
+            if (this.token) sessionStorage.setItem(this.accessKey, this.token);
+            else this.token = sessionStorage.getItem(this.accessKey);
+        } catch {
+            // The link still works until this tab is reloaded.
+        }
     }
 
     emit(type, detail) {
@@ -83,14 +96,53 @@ export class Connection extends EventTarget {
         }
     }
 
-    join(code) {
+    async join(code) {
         this.sessionChanged = false;
         this.superseded = false;
         this.identify("wad:identity:participant");
-        this.connect(code);
+        this.setStatus("Joining…");
+        try {
+            const response = await fetch("/participant/join", {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({code, clientId: this.clientId}), signal: AbortSignal.timeout(15000)
+            });
+            const result = await response.json();
+            if (!response.ok) return this.endSession(result.detail);
+            this.sessionId = result.sessionId;
+        } catch {
+            return this.endSession("Could not join. Check your connection and try again.");
+        }
+        this.connect();
     }
 
-    connect(code) {
+    sendHello() {
+        if (this.role === "admin" || this.role === "recorder") {
+            this.identify(`wad:identity:${this.role}:${this.sessionId}`);
+        }
+        const access = this.role === "participant" ? {sessionId: this.sessionId} : {token: this.token};
+        this.send({type: "hello", role: this.role, clockId: this.clockId, clientId: this.clientId, ...access});
+    }
+
+    welcome(message) {
+        if (message.reconnectToken) {
+            this.clientId = message.clientId;
+            this.token = message.reconnectToken;
+            try {
+                sessionStorage.setItem(this.accessKey, this.token);
+            } catch {
+                this.emit("problem", "Keep this tab open. Reloading may require you to join again.");
+            }
+        }
+        this.sessionId = message.sessionId;
+        this.config = message.config;
+        this.connected = true;
+        this.setStatus("Connected");
+        this.emit("welcome", message);
+        this.emit("state", message.view);
+        this.flush();
+    }
+
+    connect() {
         if (["observer", "recorder"].includes(this.role) && !this.token) {
             this.setStatus("Open the protected link to connect.");
             return;
@@ -101,14 +153,9 @@ export class Connection extends EventTarget {
         if (this.role !== "participant" && this.sessionId) query.set("sessionId", this.sessionId);
         const socket = new WebSocket(`${scheme}//${location.host}/ws?${query}`);
         this.socket = socket;
-        if (this.role === "participant") {
-            socket.onopen = () => {
-                if (this.socket !== socket) return;
-                const access = code ? {code} : {sessionId: this.sessionId, token: this.token};
-                this.send({type: "hello", role: this.role, clockId: this.clockId, clientId: this.clientId, ...access});
-                code = null;
-            };
-        }
+        socket.onopen = () => {
+            if (this.socket === socket) this.sendHello();
+        };
         this.lastMessageMs = performance.now();
         const heartbeatMs = (this.config?.connection.heartbeatIntervalSec ?? 10) * 1000;
         this.watchdog = setInterval(() => {
@@ -125,51 +172,19 @@ export class Connection extends EventTarget {
             if (socket !== this.socket) return;
             this.lastMessageMs = receivedMs;
             const message = JSON.parse(event.data);
-            if (message.type === "joinError") {
-                this.endSession(message.reason);
+            if (message.type === "expired" && this.role === "participant" && !this.sessionId) {
+                this.endSession("");
             } else if (["cancelled", "expired"].includes(message.type)) {
                 this.endSession(message.type === "cancelled" ? "This session has been cancelled." :
                     "This session is no longer available.");
-            } else if (message.type === "session") {
-                if (this.sessionId && this.sessionId !== message.sessionId) {
-                    this.sessionChanged = true;
-                    this.setStatus("A new session is running. Reload this page to join it.");
-                    socket.close();
-                    return;
-                }
-                if (this.role === "observer") {
-                    this.send({type: "hello", role: this.role, clockId: this.clockId, token: this.token});
-                    return;
-                }
-                this.identify(`wad:identity:${this.role}:${message.sessionId}`);
-                this.send({type: "hello", role: this.role, clientId: this.clientId,
-                    clockId: this.clockId, token: this.token});
             } else if (message.type === "welcome") {
-                if (message.reconnectToken) {
-                    this.clientId = message.clientId;
-                    this.token = message.reconnectToken;
-                    try {
-                        const access = this.role === "participant" ? JSON.stringify({
-                            sessionId: message.sessionId, clientId: this.clientId, token: this.token
-                        }) : this.token;
-                        sessionStorage.setItem(this.accessKey, access);
-                    } catch {
-                        this.emit("problem", "Keep this tab open. Reloading may require you to join again.");
-                    }
-                }
-                this.sessionId = message.sessionId;
-                this.config = message.config;
-                this.connected = true;
-                this.setStatus("Connected");
-                this.emit("welcome", message);
-                this.emit("state", message.view);
-                this.flush();
+                this.welcome(message);
             } else if (message.type === "state") {
                 this.emit("state", message);
             } else if (message.type === "clock") {
                 this.emit("clock", {...message, clientReceiveMs: receivedMs});
-            } else if (message.type === "promptCuePreview") {
-                this.emit("promptCuePreview", message);
+            } else if (message.type === "previewPrompt") {
+                this.emit("previewPrompt", message);
             } else if (message.type === "error") {
                 this.emit("problem", message.reason);
             } else if (["ack", "rejected", "retry"].includes(message.type)) {
@@ -191,10 +206,12 @@ export class Connection extends EventTarget {
         this.sessionChanged = true;
         clearTimeout(this.reconnectTimer);
         this.connected = false;
-        try {
-            sessionStorage.removeItem(this.accessKey);
-        } catch {
-            // Storage was unavailable.
+        if (this.accessKey) {
+            try {
+                sessionStorage.removeItem(this.accessKey);
+            } catch {
+                // Storage was unavailable.
+            }
         }
         if (this.role === "participant") {
             if (this.socket) {
@@ -202,7 +219,6 @@ export class Connection extends EventTarget {
                 this.disconnected(this.socket);
             }
             this.sessionId = null;
-            this.token = null;
         }
         this.setStatus(message);
         this.emit("ended", message);
@@ -222,7 +238,7 @@ export class Connection extends EventTarget {
             location.replace("/login");
             return;
         }
-        if (this.role === "participant" && (!this.token || code === 1008)) {
+        if (this.role === "participant" && code === 1008) {
             this.endSession("Could not join this session. Check your connection and try again.");
             return;
         }

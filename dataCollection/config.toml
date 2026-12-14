@@ -33,6 +33,6 @@ minimumIntervalSec = 10
 [prompted]
 minimumIntervalSec = 30
 participantsPerPrompt = 1
-averagePromptIntervalMin = 0.5
+averagePromptIntervalSec = 10
 responseTimeoutSec = 10
 vibrateOnPrompt = true

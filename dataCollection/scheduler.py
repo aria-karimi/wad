@@ -11,7 +11,7 @@ class Scheduler:
     def updateSettings(self, config: dict):
         self.minimumMs = config["minimumIntervalSec"] * 1000
         self.groupSize = config["participantsPerPrompt"]
-        self.averageMs = config["averagePromptIntervalMin"] * 60000
+        self.averageMs = config["averagePromptIntervalSec"] * 1000
         self.timeoutMs = config["responseTimeoutSec"] * 1000
         self.changed.set()
 

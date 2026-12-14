@@ -1,4 +1,4 @@
-export function estimateClock(samples) {
+function estimateClock(samples) {
     const ranked = [...samples].sort((a, b) => a.rttMs - b.rttMs);
     const best = ranked.slice(0, Math.min(3, ranked.length));
     const offsets = best.map(sample => sample.offsetMs).sort((a, b) => a - b);
@@ -46,7 +46,7 @@ export class Clock extends EventTarget {
             const timeout = setTimeout(() => finish(null), this.connection.config.connection.heartbeatIntervalSec * 1000);
             this.exchange = {requestId, finish};
             const clientSendMs = performance.now();
-            if (!this.connection.send({type: "clock", requestId, clientSendMs})) finish(null);
+            if (!this.connection.send({type: "clock", requestId})) finish(null);
         });
     }
 

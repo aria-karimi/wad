@@ -10,10 +10,12 @@
 <body>
 <main>
     <header>
-        <div class="actions">
+        <div class="actions adminHeader">
             <h1>WAD Administrator</h1>
-            <span id="account" class="muted"></span>
-            <button type="button" id="logout">Log out</button>
+            <div class="actions">
+                <span id="account" class="muted"></span>
+                <button type="button" id="logout">Log out</button>
+            </div>
         </div>
         <p id="connection" class="muted" role="status">Connecting…</p>
     </header>
@@ -84,9 +86,10 @@
         </form>
     </section>
     <div id="dashboard" hidden>
+        <p id="emergencyNotice" class="panel" role="status" hidden></p>
         <section id="participantAccess" class="panel" hidden>
             <a href="/participant.svg" download="wad-participant.svg">
-                <img id="participantQr" src="/participant.svg" width="192" height="192" alt="Download the permanent participant QR code">
+                <img src="/participant.svg" width="192" height="192" alt="Download the permanent participant QR code">
             </a>
             <div>
                 <h2>Participant join code</h2>
@@ -104,6 +107,7 @@
                 <button id="start" type="button" class="primary" disabled>Start session</button>
                 <button id="cancel" type="button" class="danger" hidden>Cancel session</button>
                 <button id="stop" type="button" class="danger" disabled>Stop session</button>
+                <button id="finalize" type="button" class="danger" hidden>Finalize interrupted session</button>
             </div>
             <details id="lectureDetails">
                 <summary>Optional lecture information</summary>
@@ -141,7 +145,7 @@
                     <button id="generate" type="submit">Generate recorder QR code</button>
                 </div>
             </form>
-            <div id="links" hidden>
+            <div id="recorderCode" hidden>
                 <img id="recorderQr" width="216" height="216" alt="Protected recorder QR code">
                 <a id="recorderLink">Open protected recorder link</a>
             </div>
@@ -197,8 +201,8 @@
                             <input id="participantsPerPrompt" type="number" min="1" step="1" required>
                         </div>
                         <div data-prompt-setting>
-                            <label for="averagePromptIntervalMin">Average time between prompt events (minutes)</label>
-                            <input id="averagePromptIntervalMin" type="number" min="0" step="any" required>
+                            <label for="averagePromptIntervalSec">Average time between prompt events (seconds)</label>
+                            <input id="averagePromptIntervalSec" type="number" min="0.001" step="any" required>
                         </div>
                         <div data-prompt-setting>
                             <label for="responseTimeoutSec">Time to answer (seconds)</label>
@@ -206,7 +210,7 @@
                         </div>
                     </div>
                     <label class="actions" data-prompt-setting><input id="vibrateOnPrompt" type="checkbox"> Vibrate on prompt</label>
-                    <button id="applySettings" type="submit">Apply settings</button>
+                    <button type="submit">Apply settings</button>
                 </fieldset>
             </form>
             <p id="settingsStatus" class="muted" role="status" hidden></p>
@@ -214,7 +218,7 @@
         <section id="promptPanel" class="panel" hidden>
             <h2>Prompts</h2>
             <div class="actions">
-                <button id="previewCue" type="button" disabled>Preview visual cue</button>
+                <button id="previewPrompt" type="button" disabled>Preview prompt</button>
                 <span id="previewStatus" class="muted" role="status"></span>
             </div>
             <dl id="promptSummary" class="summary"></dl>
