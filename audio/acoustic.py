@@ -55,6 +55,12 @@ class AcousticAnalyzer:
         # Count only gaps between two speech regions within this window.
         # Do not count silence at the start or end of the window as a pause.
         pauseCount = float(max(0, len(speechRegions) - 1))
+        # Average the same internal gaps in seconds; no pauses means no duration to measure.
+        pauseDurations = [
+            (nextRegion["start"] - region["end"]) / window.sampleRate
+            for region, nextRegion in zip(speechRegions, speechRegions[1:])
+        ]
+        averagePauseDuration = float(np.mean(pauseDurations)) if pauseDurations else None
         pitchValues = []
         loudnessValues = []
 
@@ -87,6 +93,7 @@ class AcousticAnalyzer:
         # speakingPace and nonSpeechFraction are already calculated by linguistic analysis.
         features = {
             "pauseCount": pauseCount,
+            "averagePauseDuration": averagePauseDuration,
             "pitchVariation": pitchVariation,
             "loudnessVariation": loudnessVariation,
         }
