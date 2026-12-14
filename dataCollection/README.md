@@ -29,53 +29,84 @@ The server limits each username and client address to five failed or pending log
 ## Before opening access
 
 - Use a separate account for local tests. On the VPS, first set the paths below, then create real accounts there before opening public access. Store the private files and recordings outside the checkout on persistent storage, for example under `/var/lib/wad/`. Keep backups private. Never place them under `frontend/`.
-- The configured public origin is `https://wad.ariakarimi.dev`. Once HTTPS and forwarding are set up, open [the public administrator page](https://wad.ariakarimi.dev/admin). If the domain changes, update `server.publicUrl` in `config.toml` and restart the server.
-- Leave Uvicorn bound to loopback and forward HTTPS and WebSockets through a reverse proxy or tunnel. Forward the real client IP from a trusted proxy and allow the configured upload block size. Only the configured public origin and local loopback origins are accepted for login, admin requests and WebSockets.
+- The public origin is `https://wad.ariakarimi.dev`. Open [the administrator page](https://wad.ariakarimi.dev/admin). If the domain changes, update `server.publicUrl`, restart between lectures and replace any printed participant QR codes.
+- On the OVHcloud VPS, keep Uvicorn bound to loopback. Cloudflare Tunnel should forward HTTPS and WebSockets (`/ws`) to the same server. Keep Uvicorn's proxy trust limited to the local tunnel connector. The join limiter uses the client address resolved by Uvicorn. Check that distinct external networks reach it as distinct addresses. See [Cloudflare request headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/) and [Uvicorn proxy settings](https://www.uvicorn.org/settings/#http). Allow the configured upload block size and avoid caching the HTML and scripts across releases.
 - Use one server process and one worker. Logins, active sessions, reconnect tokens and rate limits live in memory. Avoid restarting the server during a lecture or while uploads are pending. Rehearse on the actual phones before collecting data.
 
 ## Manage simultaneous lectures
 
 - **Sessions** opens after login and refreshes every five seconds while visible. All administrators can see each active lecture’s owner, lecturer ID (once started), mode, state, connected participant count and report count. Only your own row has **Manage**.
-- **Dashboard** opens when you create or manage a session. Only its owner can access live details, generate join codes, change settings, preview prompts, start, stop or cancel it. A waiting or stopping session still counts toward the one-session limit. Once it finishes, you can create the next one while the previous upload continues.
-- **Recordings** lets all administrators download finished lectures. Older recordings have no owner listed.
+- **Dashboard** opens when you create or manage a session. Only its owner can access live details, see its join code, generate private invitations, change settings, preview prompts, start, stop or cancel it. A waiting or stopping session still counts toward the one-session limit. Once it finishes, you can create the next one while the previous upload continues.
+- **Recordings** lets all administrators download finished lectures. Only the owner can cancel uploads, restore audio or delete the lecture.
 
 Ownership follows the username. Closing the dashboard, logging out or losing a connection leaves the lecture running. Log in with the same account on any device and select **Manage** to return. Other accounts cannot take over. Keep the owner's account available until the lecture ends. The recorder can still use **Emergency stop**.
 
-Each lecture needs its own recorder and QR codes. The session ID routes the connection to the correct lecture, and the private token after `#` grants access. The shared participant page never lists lectures. Keep the original tabs open until pending reports and audio have arrived.
+Each lecture needs a separate recorder. Recorder and observer invitations are private to the lecture. Each contains the session ID and an access token after `#`. Keep these links off the shared screen.
 
 To create a waiting session at server startup, use `python -m dataCollection.run prompted --owner alice` or substitute `selfCaught`. With only one registered admin, the owner is optional. The usual `python -m dataCollection.run` starts with no sessions.
 
+## Participant access
+
+Use [wad.ariakarimi.dev](https://wad.ariakarimi.dev) for every lecture. The [permanent QR code](https://wad.ariakarimi.dev/participant.svg) opens that same page. Select the QR image in the dashboard to download it. Print it once and reuse it across administrators and collection modes. The page asks for a six-digit code even when only one lecture is open. It never lists sessions.
+
+Select **Show QR code** on the dashboard or open `/qr` on the public site to project the participant QR code. It uses `server.publicUrl` and shows no session details.
+
+The server generates a random code when a session is created. Codes are unique among open lectures. Share all six digits, including any leading zeros. A code works while the session is waiting, starting or recording. Cancellation, stop and emergency stop close admission. The server limits failed entries to 10 per client IP and 300 overall in a rolling minute. Successful joins and reconnects do not count as failures. People on the same Wi-Fi may share a limit.
+
+The code is sent in the initial WebSocket message. After admission the tab keeps a separate session credential in session storage. Refreshing or reconnecting in that tab uses the credential, including for queued reports after stop. The participant URL stays unchanged. Keep using the same browser profile and site so the random participant ID in local storage persists across lectures. Admission alone does not register a participant. Each new lecture requires consent.
+
+After the lecture, select **Join another session** to return to the code form. The button waits for outstanding submissions to finish retrying. Keep the tab open during delivery. If the session is unavailable or a report was rejected, use **Save pending data** for recovery. Switching sessions leaves unsent reports tagged with their original session and participant.
+
 ## Run a session
 
-1. **Administrator.** On **Sessions**, under **New session**, choose **Self-caught** or **Prompted** and select **Create session**. Confirm the public application URL and choose **Generate QR codes**. Show only the participant QR code to the group. Give the recorder QR code privately to the recorder operator. Each code is specific to this lecture. Before a session exists, the shared page at `/` shows a waiting message. It automatically asks visitors to scan the lecture QR code once a session opens. Only a valid link opens consent.
+1. **Administrator.** On **Sessions**, choose **Self-caught** or **Prompted** under **New session** and select **Create session**. The dashboard automatically displays the permanent participant QR and the lecture's join code. Show these to the class. Under **Private invitations**, confirm the public URL and select **Generate recorder QR code**. Give it privately to the recorder operator.
 2. **Recorder.** On the recording phone, open the protected link in a regular browser tab and select **Enable microphone**. Grant permission. Confirm the storage check, clock estimate and ready status. Leave this tab in the foreground, keep the phone powered and screen awake, and avoid phone calls or switching apps during capture.
-3. **Participants.** Scan the participant QR code, read the information and consent, then wait. Use the same browser and study site for every lecture and keep the site's data to retain your participant ID. In self-caught mode, tap **I noticed I was distracted** each time you realize you weren’t paying attention. In prompted mode, leave the page visible. The screen briefly turns amber when a question appears, with a short vibration on supported phones if enabled. Answer each prompt about how focused you were just before it appeared. Unanswered prompts can be left blank.
+3. **Participants.** Open the shared page or scan the permanent QR, enter the six-digit code and select **Join Session**. Read the study information and consent if you wish to participate, then wait. In self-caught mode, tap **I noticed I was distracted** each time you realize you weren’t paying attention. In prompted mode, leave the page visible. The screen briefly turns amber when a question appears, with a short vibration on supported phones if enabled. Answer each prompt about how focused you were just before it appeared. Unanswered prompts can be left blank.
 4. **Administrator.** Enter the **Lecturer ID**. Expand **Optional lecture information** to enter a course ID, lecture topic, lecture type, estimated attendance or session notes. Any or all of these can be left blank. Verify readiness and participant connections, then select **Start session**. Use the same ID whenever the same lecturer teaches. Wait for **recording** before beginning the lecture. Select **Stop session** at the end. If the recorder disconnects, leave its tab open. It continues capturing locally and will finalize when it receives the stop after reconnecting. Use **Emergency stop** on the phone if it cannot reconnect. If the original recorder page has been closed or reloaded, confirm the interruption on the reconnected phone only after checking that the original page has stopped.
 5. **Recorder.** Keep the tab open until **Audio upload** reads **Complete**. The phone saves each chunk before uploading it. The server checks each upload block’s SHA-256 and byte offset before saving it. If the connection drops, upload resumes from the last byte saved by the server. Check that the server's audio plays. The phone still holds the full recording and timing JSON under **Local recordings**. Download them if the upload is incomplete, and keep the phone's copies until you verify the server's files.
-6. **Administrator.** Once the dashboard shows **finished**, open **Sessions**, choose a mode under **New session** and select **Create session** for the next lecture. Generate new QR codes for the next lecture. Existing pages can still send queued reports and audio for the previous lecture. Keep the recorder’s previous page open until its upload completes before reloading it for the next lecture. If a participant still sees a storage or delivery error, use **Save pending data** on their device and retain the JSON securely with the session for reconciliation. Stop the server with Ctrl+C only after every lecture and its uploads have finished.
+6. **Administrator.** Once the dashboard shows **finished**, open **Sessions**, choose a mode under **New session** and select **Create session** for the next lecture. Share the new six-digit code and generate fresh private invitations for the recorder and any observers. Existing pages can still send queued reports and audio for the previous lecture. Keep the recorder’s previous page open until its upload completes before reloading it for the next lecture. If a participant still sees a storage or delivery error, use **Save pending data** on their device and retain the JSON securely with the session for reconciliation. Stop the server with Ctrl+C only after every lecture and its uploads have finished.
+
+### Recorder upload controls
+
+Audio capture and upload run independently. The recorder saves audio in this browser before transferring it. Keep the tab open during capture. Refreshing the page stops the microphone.
+
+- **Pause upload** keeps the partial file on the server while the phone continues to record. **Resume upload** checks the server offset and sends the remaining audio. You can finish the lecture while paused and resume in the same recorder tab within the upload period.
+- **Retry upload** immediately retries a stalled transfer. Temporary network failures also retry automatically.
+- **Cancel upload** permanently ends the phone transfer after confirmation. The phone keeps recording locally. If offline, keep the page open until cancellation reaches the server. Once confirmed, the server discards the partial audio.
+
+If the upload fails or you cancel it, open **Local recordings** on the recorder device after capture stops. Select the session and use both **Download audio** and **Download timing JSON**. Keep the files and browser storage until the restored audio plays correctly and you have verified your backup.
 
 ### Cancellation and recovery
 
 - **Cancel session** is available only while waiting. Confirm to disconnect everyone, release the prepared microphone on connected phones and return to **Sessions**. Other lectures continue independently. Waiting sessions create no recording files. A registered observer remains in the separate registry.
 - **Start session** creates the lecture folder after validating the lecturer and recorder. The dashboard shows free server storage and warns below twice the expected recording size. After starting, use **Stop session** to preserve collected data.
-- After finishing, keep existing tabs open until uploads and queued reports are confirmed. By default the server keeps the session available for these retries for 24 hours. New audio bytes extend that period. Expiry releases memory and leaves files on disk.
-- After a server restart, waiting rooms disappear. On startup, the server marks recordings left in `starting`, `recording` or `stopping` as finished with `recordingOutcome` set to `interrupted`. It preserves partial audio and logs. Old links and uploads cannot resume across a restart. Use **Emergency stop** if the phone is still recording, then export the phone audio and timing JSON under **Local recordings** and any participant **Save pending data** files.
+- After finishing, keep existing tabs open until uploads and queued reports are confirmed. By default the server keeps the session available for these retries for 24 hours. New audio bytes extend that period. Expiry ends any unfinished phone upload, including a paused one, and discards its partial file. Completed files and lecture logs remain on disk.
+- After a server restart, waiting rooms disappear. On startup, the server marks recordings left in `starting`, `recording` or `stopping` as finished with `recordingOutcome` set to `interrupted`. The server marks unfinished uploads as failed, removes partial files and keeps the logs and finalized audio. Previous session credentials, numeric codes and private invitations expire on restart. The permanent participant URL and QR remain the same. Use **Emergency stop** if the phone is still recording, then export the phone audio and timing JSON under **Local recordings** and any participant **Save pending data** files.
 
-## Download recordings
+## Download, recover and delete recordings
 
 Open **Recordings** in the admin panel, including when no lecture is active. Choose **Refresh** after a phone finishes uploading or late reports arrive. The list reads the configured recording directory and includes earlier lectures. Times are UTC. Participant counts use registered participants where available. Older lectures show the number of distinct people who submitted reports.
 
 - **Full ZIP** includes the finalized audio, `session.json` and the available reports, prompts and connections CSV files. The ZIP preserves the original session directory and filenames, including audio exported from the phone.
 - **Data only** omits audio. This is available after the session finishes, even while an upload is pending.
-- **Recovery ZIP** includes `audio.partial` if only a partial file remains and uploads are no longer possible. It may be unplayable. Keep the phone backup.
 
 The server streams each ZIP on demand. It leaves the recording directory intact and excludes the admin and observer registries. Wait for the upload and queued reports before taking your final copy. Extract the ZIP into your local recordings directory and check for an existing folder with the same session ID before replacing files.
+
+To recover a finished lecture, sign in as its owner.
+
+1. If the phone is unavailable and the transfer is still pending, uploading or paused, choose **Cancel upload** and confirm. This discards the server's partial file and prevents the phone from resuming. Leave a working transfer alone.
+2. For a failed upload, choose **Upload audio**, select the original audio exported from the matching phone session and confirm the filename and session ID. Keep the timing JSON separately. Leave the admin tab open until the upload completes.
+3. The server checks each block, the audio header and the recorded byte count when available. It saves the complete file as `audio.<ext>` in the session directory. Download the **Full ZIP** and verify playback and duration. Uploading audio preserves the reports and any interruption recorded in the session metadata.
+
+A failed manual transfer can be restarted by selecting the file again. If the browser disappears mid-transfer, use **Refresh** and **Cancel upload** or wait for the server to discard the inactive transfer (five minutes by default).
+
+Only the recording owner can choose **Delete** and confirm permanent removal of the lecture's server folder. The button appears after the session finishes and no upload or log write is pending. If someone is downloading the lecture, wait for the download to finish before deleting it. Deleting a recording ends late report delivery for that session. It leaves downloaded copies and the recorder phone's backup untouched.
 
 ## Observers
 
 Use **Observers** in the admin panel for people who need the same ID across lectures and devices. Skip this section if there are no observers.
 
-1. Set **Public application URL** under **Join links**. Expand **Observers** and choose **Register new** once per person. Enter a unique name and select **Register**.
+1. Set **Public application URL** under **Private invitations**. Expand **Observers** and choose **Register new** once per person. Enter a unique name and select **Register**.
 2. Select the registered observer, choose **Generate QR code** and privately show that code to that person. Anyone with the link can join as that observer during this lecture. The status changes to **Connected** after consent. Repeat for each observer.
 3. For the next lecture select the same name and generate a new code. The old link expires when reporting stops. Keep the original tab open until any queued answers have been delivered.
 
@@ -85,7 +116,7 @@ The server keeps names and permanent UUIDs in the private, gitignored `dataColle
 
 | Section | Settings |
 | --- | --- |
-| `server` | `host` and `port` select the Uvicorn listening address. `publicUrl` sets the trusted HTTPS origin and prefills the QR form. |
+| `server` | `host` and `port` select the Uvicorn listening address. `publicUrl` sets the trusted HTTPS origin, the permanent participant QR destination and the default URL for private invitations. |
 | `storage` | `recordingsPath`, `observersPath` and `adminsPath` are absolute or relative to `dataCollection/`. `retentionHours` controls how long finished sessions stay in memory. |
 | `admin` | `loginHours` sets the lifetime of an administrator login. |
 | `connection` | `heartbeatIntervalSec` controls liveness checks. `reconnectIntervalSec` controls reconnect and storage retry delays. |
@@ -110,7 +141,9 @@ Each started lecture creates a directory named by UTC date, time and a random su
 | `reports.csv` | One row per accepted report, with event ID, pseudonymous participant ID, value, estimated audio-relative time and timing uncertainty. Prompted sessions also include `promptGroupId` and `responseLatencyMs`. |
 | `prompts.csv` | Prompted mode only. One row per participant selected for a prompt, including unanswered prompts. |
 | `connections.csv` | One row per participant connection or disconnection from consent until reporting stops. |
-| `audio.partial` or `audio.<ext>` | Audio received so far. The server uses the final filename once all recorded bytes arrive and recording has stopped. |
+| `audio.<ext>` | Finalized audio. The temporary file `audio.partial` is excluded from downloads and discarded when an upload fails. |
+
+In `session.json`, `uploadStatus` is `pending`, `uploading`, `paused`, `complete` or `failed`. The `uploadSource` is `recorder` or `manual`. When available, `recordedBytes` counts the saved audio chunks before the PCM WAV header is added.
 
 Times ending in `Ms` use milliseconds. The server uses a monotonic timeline. Participant and recorder browsers estimate their offsets from the median of up to three low-RTT samples. Each browser uses its last estimate while offline and synchronizes again on reconnect. `timingUncertaintyMs` combines the uncertainty estimates for the report clock and audio start. Network asymmetry, clock drift, and browser scheduling can add error.
 
@@ -128,9 +161,10 @@ The recorder estimates audio start at the midpoint between requesting capture an
 
 ## Pre-experiment rehearsal
 
-- For simultaneous lectures, sign in with different accounts in separate browsers or profiles. Create a session in each. Verify that each account only has **Manage** on its own row. Use separate recorder phones and scan the matching participant codes. Stop one lecture while the other is running, then check the owner, reports and audio in each ZIP.
+- For simultaneous lectures, sign in with different accounts in separate browsers or profiles. Create a session in each. Verify that each account only has **Manage** on its own row. Use separate recorder phones. On two participant devices, scan the same permanent QR and enter different lecture codes. Check the consent screens and connected counts. Refresh a tab and confirm that it rejoins without entering the code again. Stop one lecture while the other is running. Confirm its old code fails in a fresh tab, then check the owner, reports and audio in each ZIP.
 - Use the exact recorder phone, browser, microphone setup, HTTPS origin and network planned for the experiment. Keep that origin accessible through export because IndexedDB storage belongs to the origin and browser profile.
 - Test both modes with separate sessions. In prompted mode, have participants join and keep the page visible. Select **Preview visual cue** under **Prompts** before starting and confirm the amber highlight on their phones. The preview creates no prompts or reports. Verify consent, repeated distraction taps, prompt expiry, and that stopping closes participant reporting. Test reconnecting after an offline tap and check the CSV contains it exactly once.
 - With capture running, briefly disconnect the recorder. Check that the local chunk count increases and the server audio upload resumes after reconnecting. Test administrator stop and emergency stop in separate rehearsal runs. Re-open the recorder page after finalization and verify the phone downloads.
+- In a test lecture, pause the upload and verify that locally saved bytes keep increasing. Resume, then cancel and verify that the phone keeps recording. Stop, download both local files and restore the audio from **Recordings**. Compare the ZIP audio with the phone export.
 - Use the planned browser for a full-length recording. Check screen sleep, power, storage, interruptions, audio playback and the decoded duration. Background tabs, phone calls, low power, browser storage eviction and OS suspension can interrupt capture. Wake lock and persistent-storage requests can fail. A reload or force-close ends live capture, and a partial container may need remuxing. Queued participant events survive a reload if site storage survives and the page can load again.
 - Measure end-to-end alignment in rehearsal. Film the participant screen and a sharp audible marker such as a visible clap with a high-frame-rate reference camera. In the lecture recording locate the clap onset. Compare the screen-to-clap time in the reference video with the report or prompt’s `audioRelativeMs` minus the clap’s decoded audio time. Repeat near the start and end across representative phones and network conditions. Record the observed error and reference-camera resolution against the preliminary 100 ms target.

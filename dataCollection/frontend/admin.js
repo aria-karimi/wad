@@ -1,4 +1,4 @@
-import {byId, Connection, duration} from "./connection.js";
+import {audioChecksum, byId, Connection, duration} from "./connection.js";
 
 const connection = new Connection("admin");
 let activeTab = connection.sessionId ? "dashboard" : "sessions";
@@ -8,7 +8,7 @@ let session;
 let receivedMs;
 let command;
 let creatingSession = false;
-let qrUrls = [];
+let recorderQrUrl;
 let observerBusy = false;
 const observerSelect = byId("observerId");
 
@@ -54,6 +54,35 @@ async function post(path, data = {}) {
     return result;
 }
 
+async function uploadBackup(recording, file, status, action) {
+    const path = `/recordings/${encodeURIComponent(recording.sessionId)}`;
+    const name = file.name.match(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-f0-9]{8}/)?.[0];
+    if (name && name !== recording.sessionId) throw new Error("This backup belongs to a different lecture.");
+    const {uploadId, blockBytes} = await post(path + "/upload", {totalBytes: file.size});
+    const controller = new AbortController();
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel upload";
+    cancel.addEventListener("click", () => {
+        if (confirm("Cancel this upload and discard the partial file?")) controller.abort();
+    });
+    action.replaceChildren(cancel);
+    try {
+        for (let offset = 0; offset < file.size; offset += blockBytes) {
+            const block = file.slice(offset, offset + blockBytes);
+            status.textContent = `Uploading audio · ${Math.floor(100 * offset / file.size)}%`;
+            const response = await fetch(`${path}/upload?offset=${offset}`, {
+                method: "PUT", body: block, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]),
+                headers: {"X-Upload-Id": uploadId, "X-Audio-Sha256": await audioChecksum(block)}
+            });
+            if (!response.ok) throw new Error((await response.json()).detail || "Audio upload failed.");
+        }
+    } catch (error) {
+        await post(path + "/cancel-upload", {uploadId}).catch(() => {});
+        if (!controller.signal.aborted) throw error;
+    }
+}
+
 function recordingRow(recording) {
     const row = document.createElement("tr");
     const [date, time, id] = recording.sessionId.split("_");
@@ -71,26 +100,88 @@ function recordingRow(recording) {
     const status = row.insertCell();
     status.textContent = recording.status;
     if (recording.status !== "Complete") status.className = "warnings";
-    if (recording.uploadPending) status.append(" · Audio upload pending. Check the phone and refresh.");
-    if (recording.partial) status.append(" · Partial audio only");
+    const pending = ["pending", "uploading", "paused"].includes(recording.uploadStatus);
+    if (pending) status.append(` · Audio ${recording.uploadStatus}`);
+    if (recording.uploadStatus === "failed") status.append(" · Upload failed. Download the audio and timing JSON from the phone.");
+    if (recording.uploadSource === "manual" && recording.audioBytes) status.append(" · Audio restored manually");
     const downloads = row.insertCell();
+    const action = row.insertCell();
     if (!recording.finished) {
         downloads.textContent = "Available after stop";
         return row;
     }
-    const url = `/recordings/${encodeURIComponent(recording.sessionId)}/download`;
+    const path = `/recordings/${encodeURIComponent(recording.sessionId)}`;
     if (recording.audioBytes) {
         const full = document.createElement("a");
-        full.href = url;
-        full.textContent = recording.partial ? "Recovery ZIP" : "Full ZIP";
+        full.href = path + "/download";
+        full.textContent = "Full ZIP";
         const size = document.createElement("small");
         size.textContent = `${mb(recording.audioBytes)} audio`;
         downloads.append(full, size);
     }
     const data = document.createElement("a");
-    data.href = url + "?audio=false";
+    data.href = path + "/download?audio=false";
     data.textContent = "Data only";
     downloads.append(data);
+    if (!recording.canManage) return row;
+    if (pending) {
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.textContent = "Cancel upload";
+        cancel.addEventListener("click", async () => {
+            if (!confirm(`Cancel the upload for ${recording.sessionId}? Partial audio will be removed. Keep the phone backup.`)) return;
+            try {
+                await post(path + "/cancel-upload", {uploadId: recording.uploadId});
+                await loadRecordings();
+            } catch (error) {
+                byId("recordingsStatus").textContent = error.message;
+            }
+        });
+        action.append(cancel);
+    }
+    if (recording.uploadStatus === "failed") {
+        const upload = document.createElement("button");
+        upload.type = "button";
+        upload.textContent = "Upload audio";
+        upload.addEventListener("click", () => {
+            const input = document.createElement("input");
+            input.type = "file";
+            input.accept = "audio/*,.webm,.mp4,.mka,.audio";
+            input.addEventListener("change", async () => {
+                const file = input.files[0];
+                if (!file || !confirm(`Use ${file.name} as the audio for ${recording.sessionId}?`)) return;
+                action.textContent = "Starting…";
+                try {
+                    await uploadBackup(recording, file, status, action);
+                    await loadRecordings();
+                } catch (error) {
+                    await loadRecordings();
+                    byId("recordingsStatus").textContent = error.message;
+                }
+            });
+            input.click();
+        });
+        action.append(upload);
+    }
+    if (recording.canDelete) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "danger";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", async () => {
+            if (!confirm(`Permanently delete recording ${recording.sessionId}?\n\n` +
+                "This removes all audio and lecture data from the server and stops late reports. This cannot be undone.")) return;
+            remove.disabled = true;
+            try {
+                await post(path + "/delete", {confirmed: true});
+                await loadRecordings();
+            } catch (error) {
+                byId("recordingsStatus").textContent = error.message;
+                remove.disabled = false;
+            }
+        });
+        action.append(remove);
+    }
     return row;
 }
 
@@ -204,6 +295,8 @@ function updateControls() {
     byId("dashboard").hidden = activeTab !== "dashboard" || !session;
     byId("dashboardTab").disabled = !ownedSessionId && !connection.sessionId;
     byId("createSession").disabled = creatingSession || !!ownedSessionId;
+    byId("participantAccess").hidden = !connection.connected || !session?.joinCode;
+    byId("joinCode").textContent = session?.joinCode || "";
     const lecturerInput = byId("lecturerID");
     lecturerInput.disabled = !connection.connected || !!command || session?.state !== "waiting";
     byId("lectureInfo").disabled = lecturerInput.disabled;
@@ -253,7 +346,9 @@ function render() {
         ["Clock", recorder.connected ? quality(recorder.synchronization) : "—"],
         ["Recorder elapsed", duration(recorder.elapsedMs || 0)],
         ["Audio saved on phone", mb(recorder.bytes)], ["Chunks saved", recorder.chunks ?? 0],
-        ["Audio saved on server", recorder.upload.complete ? `${recorder.upload.file} · Complete` : mb(recorder.upload.bytes)],
+        ["Audio saved on server", recorder.upload.complete ? `${recorder.upload.file} · Complete` :
+            recorder.upload.status === "failed" ? "Upload failed · download the phone backup" :
+            recorder.upload.status === "paused" ? `${mb(recorder.upload.bytes)} · Paused` : mb(recorder.upload.bytes)],
         ["Free storage at setup", mb(recorder.storage?.availableBytes)]
     ]);
     byId("participantCount").textContent = `${session.connectedCount} connected · ${session.participants.length} registered`;
@@ -372,6 +467,8 @@ connection.addEventListener("promptCuePreview", ({detail: {count}}) => {
 });
 connection.addEventListener("welcome", ({detail}) => {
     byId("account").textContent = `Signed in as ${detail.view.owner}`;
+    byId("participantLink").href = detail.participantUrl;
+    byId("participantLink").textContent = detail.participantUrl;
     const input = byId("publicUrl");
     if (!input.value) input.value = detail.publicUrl || location.origin;
     listObservers(detail.observers);
@@ -404,8 +501,7 @@ function updateObserverStatus() {
 }
 
 async function requestQr(role, details = {}) {
-    const result = await post(`/qr/${role}`, {sessionId: session.sessionId, url: byId("publicUrl").value.trim(), ...details});
-    return {role, ...result};
+    return post(`/qr/${role}`, {sessionId: session.sessionId, url: byId("publicUrl").value.trim(), ...details});
 }
 
 function showObserverForm(show) {
@@ -470,16 +566,12 @@ byId("linksForm").addEventListener("submit", async event => {
     byId("generate").disabled = true;
     showProblem("");
     try {
-        const links = await Promise.all([requestQr("participant"), requestQr("recorder")]);
+        const {url, svg} = await requestQr("recorder");
         if (["stopping", "finished"].includes(session.state)) return;
-        qrUrls.forEach(url => URL.revokeObjectURL(url));
-        qrUrls = links.map(({role, url, svg}) => {
-            const imageUrl = URL.createObjectURL(new Blob([svg], {type: "image/svg+xml"}));
-            byId(`${role}Qr`).src = imageUrl;
-            byId(`${role}Link`).href = url;
-            if (role === "participant") byId("participantLink").textContent = url;
-            return imageUrl;
-        });
+        if (recorderQrUrl) URL.revokeObjectURL(recorderQrUrl);
+        recorderQrUrl = URL.createObjectURL(new Blob([svg], {type: "image/svg+xml"}));
+        byId("recorderQr").src = recorderQrUrl;
+        byId("recorderLink").href = url;
         byId("links").hidden = false;
     } catch (error) {
         byId("links").hidden = true;

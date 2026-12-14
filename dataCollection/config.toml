@@ -4,9 +4,9 @@ port = 8000
 publicUrl = "https://wad.ariakarimi.dev"
 
 [storage]
-recordingsPath = "recordings"
-observersPath = "observers.json"
-adminsPath = "admins.json"
+recordingsPath = "/var/lib/wad/recordings"
+observersPath = "/var/lib/wad/observers.json"
+adminsPath = "/var/lib/wad/admins.json"
 retentionHours = 24
 
 [admin]

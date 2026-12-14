@@ -1,5 +1,10 @@
 export const byId = id => document.getElementById(id);
 
+export async function audioChecksum(block) {
+    const digest = await crypto.subtle.digest("SHA-256", await block.arrayBuffer());
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function download(blob, name) {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
@@ -24,23 +29,34 @@ export class Connection extends EventTarget {
         this.acknowledged = new Set();
         this.connected = false;
         this.order = Date.now();
-        const fragment = location.hash.slice(1);
-        this.sessionId = new URLSearchParams(location.search).get("sessionId");
-        this.accessKey = `wad:access:${role}:${this.sessionId}`;
-        if (role !== "admin" && this.sessionId) {
-            this.token = fragment;
+        if (role === "participant") {
+            if (location.search || location.hash) history.replaceState(null, "", "/");
+            this.accessKey = "wad:access:participant";
             try {
-                if (fragment) sessionStorage.setItem(this.accessKey, fragment);
-                else this.token = sessionStorage.getItem(this.accessKey);
+                const access = JSON.parse(sessionStorage.getItem(this.accessKey));
+                if (!access?.token || !access.sessionId || !access.clientId) return;
+                this.sessionId = access.sessionId;
+                this.clientId = access.clientId;
+                this.token = access.token;
             } catch {
-                // The link still works until this tab is reloaded.
+                return;
             }
+        } else {
+            const fragment = location.hash.slice(1);
+            this.sessionId = new URLSearchParams(location.search).get("sessionId");
+            this.accessKey = `wad:access:${role}:${this.sessionId}`;
+            if (role !== "admin" && this.sessionId) {
+                this.token = fragment;
+                try {
+                    if (fragment) sessionStorage.setItem(this.accessKey, fragment);
+                    else this.token = sessionStorage.getItem(this.accessKey);
+                } catch {
+                    // The link still works until this tab is reloaded.
+                }
+            }
+            if (fragment) history.replaceState(null, "", location.pathname + location.search);
+            if (role === "admin" && !this.sessionId) return;
         }
-        if (fragment) history.replaceState(null, "", location.pathname + location.search);
-        if (role === "admin" && !this.sessionId) return;
-        if (role === "participant") window.addEventListener("hashchange", () => {
-            if (location.hash) location.reload();
-        });
         setTimeout(() => this.connect(), 0);
     }
 
@@ -57,17 +73,42 @@ export class Connection extends EventTarget {
         return `wad:${this.role}:${this.sessionId}:${this.clientId}:${name}`;
     }
 
-    connect() {
-        if (this.role !== "admin" && !this.token && (this.sessionId || this.role !== "participant")) {
+    identify(key) {
+        try {
+            this.clientId = localStorage.getItem(key) || this.clientId || crypto.randomUUID();
+            localStorage.setItem(key, this.clientId);
+        } catch {
+            this.clientId ||= crypto.randomUUID();
+            this.emit("problem", "Browser storage is unavailable. Identity and pending data may not survive reload.");
+        }
+    }
+
+    join(code) {
+        this.sessionChanged = false;
+        this.superseded = false;
+        this.identify("wad:identity:participant");
+        this.connect(code);
+    }
+
+    connect(code) {
+        if (["observer", "recorder"].includes(this.role) && !this.token) {
             this.setStatus("Open the protected link to connect.");
             return;
         }
-        if (!this.waitingForSession) this.setStatus("Connecting…");
+        this.setStatus("Connecting…");
         const scheme = location.protocol === "https:" ? "wss:" : "ws:";
         const query = new URLSearchParams({role: this.role});
-        if (this.sessionId) query.set("sessionId", this.sessionId);
+        if (this.role !== "participant" && this.sessionId) query.set("sessionId", this.sessionId);
         const socket = new WebSocket(`${scheme}//${location.host}/ws?${query}`);
         this.socket = socket;
+        if (this.role === "participant") {
+            socket.onopen = () => {
+                if (this.socket !== socket) return;
+                const access = code ? {code} : {sessionId: this.sessionId, token: this.token};
+                this.send({type: "hello", role: this.role, clockId: this.clockId, clientId: this.clientId, ...access});
+                code = null;
+            };
+        }
         this.lastMessageMs = performance.now();
         const heartbeatMs = (this.config?.connection.heartbeatIntervalSec ?? 10) * 1000;
         this.watchdog = setInterval(() => {
@@ -84,17 +125,12 @@ export class Connection extends EventTarget {
             if (socket !== this.socket) return;
             this.lastMessageMs = receivedMs;
             const message = JSON.parse(event.data);
-            if (message.type === "noSession") {
-                this.waitingForSession = true;
-                this.setStatus("No session has been created yet. Please wait.");
-            } else if (message.type === "joinRequired") {
-                this.waitingForSession = true;
-                this.setStatus("Scan your lecture’s QR code to join.");
+            if (message.type === "joinError") {
+                this.endSession(message.reason);
             } else if (["cancelled", "expired"].includes(message.type)) {
                 this.endSession(message.type === "cancelled" ? "This session has been cancelled." :
                     "This session is no longer available.");
             } else if (message.type === "session") {
-                this.waitingForSession = false;
                 if (this.sessionId && this.sessionId !== message.sessionId) {
                     this.sessionChanged = true;
                     this.setStatus("A new session is running. Reload this page to join it.");
@@ -105,15 +141,7 @@ export class Connection extends EventTarget {
                     this.send({type: "hello", role: this.role, clockId: this.clockId, token: this.token});
                     return;
                 }
-                const sessionKey = `wad:identity:${this.role}:${message.sessionId}`;
-                const key = this.role === "participant" ? "wad:identity:participant" : sessionKey;
-                try {
-                    this.clientId = localStorage.getItem(key) || localStorage.getItem(sessionKey) || crypto.randomUUID();
-                    localStorage.setItem(key, this.clientId);
-                } catch {
-                    this.clientId ||= crypto.randomUUID();
-                    this.emit("problem", "Browser storage is unavailable. Identity and pending data may not survive reload.");
-                }
+                this.identify(`wad:identity:${this.role}:${message.sessionId}`);
                 this.send({type: "hello", role: this.role, clientId: this.clientId,
                     clockId: this.clockId, token: this.token});
             } else if (message.type === "welcome") {
@@ -121,9 +149,12 @@ export class Connection extends EventTarget {
                     this.clientId = message.clientId;
                     this.token = message.reconnectToken;
                     try {
-                        sessionStorage.setItem(this.accessKey, this.token);
+                        const access = this.role === "participant" ? JSON.stringify({
+                            sessionId: message.sessionId, clientId: this.clientId, token: this.token
+                        }) : this.token;
+                        sessionStorage.setItem(this.accessKey, access);
                     } catch {
-                        this.emit("problem", "Keep this tab open. Reloading will require the current QR code.");
+                        this.emit("problem", "Keep this tab open. Reloading may require you to join again.");
                     }
                 }
                 this.sessionId = message.sessionId;
@@ -158,14 +189,23 @@ export class Connection extends EventTarget {
             return;
         }
         this.sessionChanged = true;
+        clearTimeout(this.reconnectTimer);
         this.connected = false;
         try {
             sessionStorage.removeItem(this.accessKey);
         } catch {
             // Storage was unavailable.
         }
+        if (this.role === "participant") {
+            if (this.socket) {
+                this.socket.close();
+                this.disconnected(this.socket);
+            }
+            this.sessionId = null;
+            this.token = null;
+        }
         this.setStatus(message);
-        this.emit("ended");
+        this.emit("ended", message);
     }
 
     disconnected(socket, code) {
@@ -182,14 +222,16 @@ export class Connection extends EventTarget {
             location.replace("/login");
             return;
         }
+        if (this.role === "participant" && (!this.token || code === 1008)) {
+            this.endSession("Could not join this session. Check your connection and try again.");
+            return;
+        }
         if (code === 1008) {
             this.endSession(`Scan the ${this.role} QR code for the current lecture.`);
             return;
         }
-        if (!this.waitingForSession) {
-            this.setStatus(code === 4002 ? "Original recorder page connected · waiting" : "Disconnected · reconnecting");
-        }
-        setTimeout(() => this.connect(), (this.config?.connection.reconnectIntervalSec ?? 2) * 1000);
+        this.setStatus(code === 4002 ? "Original recorder page connected · waiting" : "Disconnected · reconnecting");
+        this.reconnectTimer = setTimeout(() => this.connect(), (this.config?.connection.reconnectIntervalSec ?? 2) * 1000);
     }
 
     send(message) {

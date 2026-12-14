@@ -3,7 +3,9 @@ import io
 import json
 import logging
 import secrets
+import shutil
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -11,17 +13,24 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 import qrcode
 import qrcode.image.svg
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from zipstream import ZipStream
 from .downloads import listRecordings, recordingFiles
 from .session import Client, Session, collectionSettings, number, validId
 from .auth import adminLogin, loadAdmins
-from .storage import savePrivateJson
+from .storage import Storage, savePrivateJson, wavHeader
 
 frontendPath = Path(__file__).with_name("frontend")
 logger = logging.getLogger("wad.collection")
+pendingUploads = ("pending", "uploading", "paused")
+
+def qrImage(url: str):
+    qr = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage)
+    svg = io.BytesIO()
+    qr.save(svg)
+    return svg.getvalue()
 
 def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None, *, owner: str | None = None):
     modes = ("selfCaught", "prompted")
@@ -66,6 +75,11 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
             or len(set(observers.values())) != len(observers)):
         raise ValueError(f"Expected unique observer UUIDs in {observersPath}.")
     sessions = {}
+    downloads = Counter()
+    manualUploads = {}
+    joinFailures = []
+    participantUrl = publicUrl or f"http://127.0.0.1:{port}"
+    participantQr = qrImage(participantUrl)
     if mode is not None:
         admins = loadAdmins(adminsPath)
         if owner is None and len(admins) == 1:
@@ -78,7 +92,12 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
     def newSession(mode, owner):
         if any(session.owner == owner and session.state != "finished" for session in sessions.values()):
             raise HTTPException(409, "Finish or cancel your current session first.")
-        session = Session(mode, sessionConfig, root, owner)
+        usedCodes = {s.joinCode for s in sessions.values()}
+        while True:
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            if code not in usedCodes:
+                break
+        session = Session(mode, sessionConfig, root, owner, code)
         sessions[session.sessionId] = session
         if mode == "prompted":
             session.schedulerTask = asyncio.create_task(session.scheduler.run())
@@ -88,6 +107,7 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         if session.schedulerTask:
             session.schedulerTask.cancel()
         if reason == "cancelled":
+            session.joinCode = None
             session.metadata["state"] = reason
         del sessions[session.sessionId]
         for client in session.clients.values():
@@ -96,9 +116,23 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
     async def cleanup():
         while True:
             await asyncio.sleep(min(heartbeatSec, retention))
+            for sessionId, upload in list(manualUploads.items()):
+                if time.monotonic() - upload["updated"] >= min(retention, 30 * heartbeatSec):
+                    try:
+                        setManualStatus(sessionId, "complete" if upload["storage"].audioComplete else "failed")
+                    except OSError:
+                        logger.exception("Could not clean up manual upload %s.", sessionId)
             for session in list(sessions.values()):
                 if session.retentionStart is None or time.monotonic() - session.retentionStart < retention:
                     continue
+                if session.sessionId in manualUploads:
+                    continue
+                if session.metadata["uploadStatus"] in pendingUploads:
+                    try:
+                        session.cancelUpload()
+                    except OSError:
+                        logger.exception("Could not discard expired audio for %s.", session.sessionId)
+                        continue
                 if session.collectionPending:
                     session.saveCollection()
                 if not session.collectionPending:
@@ -108,12 +142,20 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
     async def lifespan(app):
         for path in root.glob("*/session.json"):
             try:
-                metadata = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(metadata, dict) and metadata.get("state") in ("starting", "recording", "stopping"):
+                recording = recordingFiles(root, path.parent.name)
+                if not recording:
+                    continue
+                metadata, _, audio = recording
+                interrupted = metadata.get("state") in ("starting", "recording", "stopping")
+                if interrupted:
                     metadata.update(state="finished", recordingOutcome="interrupted",
                                     finishReason="Server restarted before recording finished.")
-                    savePrivateJson(path, metadata)
                     logger.warning("Interrupted recording at %s. Check the phone backup.", path.parent)
+                partial = path.with_name("audio.partial")
+                if interrupted or partial.exists() or metadata.get("uploadStatus") in pendingUploads:
+                    metadata["uploadStatus"] = "complete" if audio else "failed"
+                    savePrivateJson(path, metadata)
+                    partial.unlink(missing_ok=True)
             except (ValueError, OSError):
                 logger.exception("Could not check %s.", path)
         print(f"Administrator: http://127.0.0.1:{port}/admin", flush=True)
@@ -165,6 +207,10 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
     async def participantPage():
         return FileResponse(frontendPath / "participant.html")
 
+    @app.get("/qr")
+    async def qrPage():
+        return FileResponse(frontendPath / "qr.html")
+
     @app.get("/login")
     async def loginPage():
         return FileResponse(frontendPath / "login.html")
@@ -202,13 +248,63 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
 
     @app.get("/recordings")
     async def recordings(request: Request):
-        requireAdmin(request)
-        return await asyncio.to_thread(listRecordings, root, set(sessions))
+        username = requireAdmin(request)
+        items = await asyncio.to_thread(listRecordings, root)
+        for item in items:
+            session = sessions.get(item["sessionId"])
+            item["canManage"] = item["owner"] == username and item["finished"]
+            if item["canManage"] and item["sessionId"] in manualUploads:
+                item["uploadId"] = manualUploads[item["sessionId"]]["id"]
+            item["canDelete"] = (item["canManage"] and item["uploadStatus"] in ("complete", "failed")
+                                 and not (session and session.collectionPending))
+        return items
 
-    @app.get("/recordings/{sessionId}/download")
+    def ownedRecording(request, sessionId):
+        username = requireAdmin(request)
+        recording = recordingFiles(root, sessionId)
+        if not recording:
+            raise HTTPException(404, "Unknown recording.")
+        metadata, _, audio = recording
+        if metadata.get("owner") != username:
+            raise HTTPException(403, "Only the recording owner can manage it.")
+        if metadata.get("state") != "finished":
+            raise HTTPException(409, "Finish the recording first.")
+        return metadata, audio
+
+    @app.post("/recordings/{sessionId}/delete")
+    async def deleteRecording(sessionId: str, data: dict, request: Request):
+        metadata, _ = ownedRecording(request, sessionId)
+        session = sessions.get(sessionId)
+        if (metadata.get("uploadStatus") in pendingUploads or sessionId in manualUploads
+                or (session and session.collectionPending)):
+            raise HTTPException(409, "Wait for recording and uploads to finish before deleting.")
+        if downloads[sessionId]:
+            raise HTTPException(409, "A download is in progress. Try again when it finishes.")
+        if data.get("confirmed") is not True:
+            raise HTTPException(400, "Confirm deletion of this recording.")
+        try:
+            shutil.rmtree(root / sessionId)
+        except OSError:
+            logger.exception("Could not delete recording %s.", sessionId)
+            raise HTTPException(500, "Could not delete the recording. Check server storage.")
+        if sessionId in sessions:
+            retire(sessions[sessionId], "expired")
+        return {"sessionId": sessionId}
+
+    async def trackDownload(sessionId: str):
+        # The ZIP reads the audio from disk as it streams.
+        downloads[sessionId] += 1
+        try:
+            yield
+        finally:
+            downloads[sessionId] -= 1
+            if not downloads[sessionId]:
+                del downloads[sessionId]
+
+    @app.get("/recordings/{sessionId}/download", dependencies=[Depends(trackDownload)])
     async def downloadRecording(sessionId: str, request: Request, audio: bool = True):
         requireAdmin(request)
-        recording = recordingFiles(root, sessionId, sessionId in sessions)
+        recording = recordingFiles(root, sessionId)
         if not recording:
             raise HTTPException(404, "Unknown recording.")
         metadata, data, audioFiles = recording
@@ -285,11 +381,7 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
         session = recordingSession(request, sessionId)
         return session.audioProgress()
 
-    @app.put("/recording/{sessionId}/audio")
-    async def appendAudio(sessionId: str, offset: int, request: Request):
-        session = recordingSession(request, sessionId)
-        if offset < 0 or session.state == "waiting":
-            raise HTTPException(400, "Invalid audio upload offset or session state.")
+    async def audioBlock(request):
         body = bytearray()
         async for block in request.stream():
             if len(body) + len(block) > config["recording"]["uploadBlockBytes"]:
@@ -299,11 +391,27 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
             raise HTTPException(400, "Audio block is empty.")
         if sha256(body).hexdigest() != request.headers.get("X-Audio-Sha256"):
             raise HTTPException(400, "Audio block checksum does not match.")
+        return body
+
+    def checkRecorderUpload(session):
+        if session.metadata["uploadStatus"] == "paused":
+            raise HTTPException(409, "The recorder upload is paused.")
+        if (sessions.get(session.sessionId) is not session or session.metadata["uploadStatus"] == "failed"
+                or session.metadata["uploadSource"] != "recorder"):
+            raise HTTPException(409, "The recorder upload has ended.")
+
+    @app.put("/recording/{sessionId}/audio")
+    async def appendAudio(sessionId: str, offset: int, request: Request):
+        session = recordingSession(request, sessionId)
+        if offset < 0 or session.state == "waiting":
+            raise HTTPException(400, "Invalid audio upload offset or session state.")
+        body = await audioBlock(request)
+        checkRecorderUpload(session)
         try:
-            if sessions.get(sessionId) is not session:
-                raise HTTPException(409, "The upload period has ended.")
             previousBytes = session.storage.audioBytes
             session.storage.appendAudio(offset, body)
+            if session.metadata["uploadStatus"] == "pending":
+                session.transition(session.state, uploadStatus="uploading")
             if session.retentionStart is not None and session.storage.audioBytes > previousBytes:
                 session.retentionStart = time.monotonic()
         except ValueError as error:
@@ -313,20 +421,110 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
     @app.post("/recording/{sessionId}/audio")
     async def finishAudio(sessionId: str, totalBytes: int, mimeType: str, request: Request):
         session = recordingSession(request, sessionId)
+        checkRecorderUpload(session)
         if session.state != "finished":
             raise HTTPException(409, "Stop recording before finalizing the upload.")
+        if totalBytes != session.metadata.get("recordedBytes", totalBytes):
+            raise HTTPException(409, "Audio size does not match the recording.")
         try:
             session.storage.finishAudio(totalBytes, mimeType)
+            session.metadata["uploadStatus"] = "complete"
+            session.saveCollection()
         except ValueError as error:
             raise HTTPException(409, str(error))
         session.broadcast()
         return session.audioProgress()
 
+    def setManualStatus(sessionId, status):
+        upload = manualUploads[sessionId]
+        if status == "failed":
+            upload["storage"].discardAudio()
+        session = sessions.get(sessionId)
+        if session:
+            session.metadata.update(uploadSource="manual", uploadStatus=status)
+            session.saveCollection()
+            session.broadcast()
+        else:
+            upload["metadata"].update(uploadSource="manual", uploadStatus=status)
+            upload["storage"].saveSession(upload["metadata"])
+        if status != "uploading":
+            del manualUploads[sessionId]
+
+    @app.post("/recordings/{sessionId}/cancel-upload")
+    async def cancelUpload(sessionId: str, data: dict, request: Request):
+        metadata, audio = ownedRecording(request, sessionId)
+        upload = manualUploads.get(sessionId)
+        if audio or metadata.get("uploadStatus") not in pendingUploads:
+            raise HTTPException(409, "No upload is pending.")
+        if upload:
+            if data.get("uploadId") != upload["id"]:
+                raise HTTPException(409, "The upload changed. Refresh the recordings.")
+            setManualStatus(sessionId, "failed")
+        else:
+            session = ownedSession(request, sessionId)
+            session.cancelUpload()
+            session.broadcast()
+        return {"sessionId": sessionId}
+
+    @app.post("/recordings/{sessionId}/upload")
+    async def startBackup(sessionId: str, data: dict, request: Request):
+        metadata, audio = ownedRecording(request, sessionId)
+        if audio or metadata.get("uploadStatus", "failed") != "failed" or sessionId in manualUploads:
+            raise HTTPException(409, "Only failed uploads can be recovered.")
+        totalBytes = data.get("totalBytes")
+        if type(totalBytes) is not int or totalBytes <= 0:
+            raise HTTPException(400, "Select a nonempty audio file.")
+        headerBytes = wavHeader.size if metadata.get("audioFormat") == "pcm" else 0
+        if "recordedBytes" in metadata and totalBytes != metadata["recordedBytes"] + headerBytes:
+            raise HTTPException(400, "The audio file size does not match this lecture. Check the phone backup.")
+        session = sessions.get(sessionId)
+        storage = session.storage if session else Storage(root, sessionId)
+        storage.discardAudio()
+        storage.audioHeaderBytes = 0
+        uploadId = str(uuid4())
+        manualUploads[sessionId] = {"id": uploadId, "metadata": metadata, "storage": storage,
+                                    "totalBytes": totalBytes, "updated": time.monotonic()}
+        try:
+            setManualStatus(sessionId, "uploading")
+        except OSError:
+            del manualUploads[sessionId]
+            raise HTTPException(500, "Could not start the upload. Check server storage.")
+        return {"uploadId": uploadId, "blockBytes": config["recording"]["uploadBlockBytes"]}
+
+    @app.put("/recordings/{sessionId}/upload")
+    async def uploadBackup(sessionId: str, offset: int, request: Request):
+        username = requireAdmin(request)
+        upload = manualUploads.get(sessionId)
+        if not upload or upload["id"] != request.headers.get("X-Upload-Id"):
+            raise HTTPException(409, "This upload is no longer active.")
+        if upload["metadata"]["owner"] != username:
+            raise HTTPException(403, "Only the recording owner can upload audio.")
+        body = await audioBlock(request)
+        if manualUploads.get(sessionId) is not upload:
+            raise HTTPException(409, "This upload was cancelled.")
+        storage = upload["storage"]
+        try:
+            if offset < 0 or offset + len(body) > upload["totalBytes"]:
+                raise ValueError("Invalid audio block offset or size.")
+            storage.appendAudio(offset, body)
+            upload["updated"] = time.monotonic()
+            if storage.audioBytes == upload["totalBytes"]:
+                storage.finishBackup(upload["metadata"].get("audioFormat"))
+                setManualStatus(sessionId, "complete")
+        except ValueError as error:
+            setManualStatus(sessionId, "failed")
+            raise HTTPException(400, str(error))
+        return {"bytes": storage.audioBytes, "complete": storage.audioComplete}
+
+    @app.get("/participant.svg")
+    async def participantQrImage():
+        return Response(participantQr, media_type="image/svg+xml")
+
     @app.post("/qr/{role}")
     async def qrCode(role: str, data: dict, request: Request):
-        session = ownedSession(request, data.get("sessionId"))
-        if role not in ("participant", "recorder", "observer"):
+        if role not in ("recorder", "observer"):
             raise HTTPException(404)
+        session = ownedSession(request, data.get("sessionId"))
         origin = data.get("url")
         if not isinstance(origin, str) or origin.rstrip("/") not in origins:
             raise HTTPException(400, "Use the configured public URL or local server address.")
@@ -339,22 +537,30 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
                 raise HTTPException(400, "Select a registered observer.")
             token = secrets.token_urlsafe(32)
             session.observerInvites[token] = observerId
-        elif role == "recorder":
-            token = session.recorderToken
         else:
-            token = session.participantToken
-        path = "/" if role == "participant" else f"/{role}"
-        link = f"{origin}{path}?sessionId={session.sessionId}#{token}"
-        qr = qrcode.make(link, image_factory=qrcode.image.svg.SvgPathImage)
-        svg = io.BytesIO()
-        qr.save(svg)
-        return {"url": link, "svg": svg.getvalue().decode()}
+            token = session.recorderToken
+        link = f"{origin}/{role}?sessionId={session.sessionId}#{token}"
+        return {"url": link, "svg": qrImage(link).decode()}
+
+    def joinSession(code, address):
+        # Only failed guesses count, since an entire lecture may share one IP.
+        now = time.monotonic()
+        joinFailures[:] = [(stamp, ip) for stamp, ip in joinFailures if now - stamp < 60]
+        if len(joinFailures) >= 300 or sum(ip == address for _, ip in joinFailures) >= 10:
+            return None, "Too many attempts. Please wait a minute and try again."
+        if isinstance(code, str) and len(code) == 6:
+            for session in sessions.values():
+                if session.joinCode == code and session.state in ("waiting", "starting", "recording"):
+                    return session, None
+        joinFailures.append((now, address))
+        return None, "Invalid code or session closed. Check the six digits and try again."
 
     def welcome(client, session):
         message = {"type": "welcome", "config": clientConfig, "sessionId": session.sessionId,
                    "clientId": client.clientId, "view": session.view(client)}
         if client.role == "admin":
             message["publicUrl"] = publicUrl
+            message["participantUrl"] = participantUrl
             message["observers"] = observers
         return message
 
@@ -438,30 +644,50 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
             await ws.close(code=4003)
             return
         sessionId = ws.query_params.get("sessionId")
-        if role == "participant" and not sessionId:
-            available = any(s.state in ("waiting", "starting", "recording") for s in sessions.values())
-            await ws.send_json({"type": "joinRequired" if available else "noSession"})
-            await ws.close()
-            return
-        session = sessions.get(sessionId)
-        if not session or (role == "admin" and session.owner != username):
-            await ws.send_json({"type": "expired"})
-            await ws.close()
+        if role == "participant" and sessionId is not None:
+            await ws.close(code=1008)
             return
         client = None
         tasks = []
         try:
-            await ws.send_json({"type": "session", "sessionId": session.sessionId})
+            if role != "participant":
+                session = sessions.get(sessionId)
+                if not session or (role == "admin" and session.owner != username):
+                    await ws.send_json({"type": "expired"})
+                    return
+                await ws.send_json({"type": "session", "sessionId": sessionId})
             hello = await asyncio.wait_for(ws.receive_json(), heartbeatSec)
             if (not isinstance(hello, dict) or hello.get("type") != "hello" or hello.get("role") != role
                     or role not in ("admin", "participant", "observer", "recorder")
-                    or not validId(hello.get("clockId")) or sessions.get(session.sessionId) is not session):
+                    or not validId(hello.get("clockId"))):
                 await ws.close(code=1008)
                 return
             clientId = hello.get("clientId")
             token = hello.get("token")
             observer = role == "observer"
-            if role == "admin":
+            if role == "participant":
+                if not validId(clientId) or clientId in observers.values():
+                    await ws.close(code=1008)
+                    return
+                if "code" in hello:
+                    session, error = joinSession(hello["code"], ws.client.host)
+                    if error:
+                        await ws.send_json({"type": "joinError", "reason": error})
+                        return
+                    reconnectToken = secrets.token_urlsafe(32)
+                    session.reconnects[(role, clientId)] = reconnectToken
+                else:
+                    sessionId = hello.get("sessionId")
+                    session = sessions.get(sessionId) if isinstance(sessionId, str) else None
+                    reconnectToken = session.reconnects.get((role, clientId)) if session else None
+                    if (not reconnectToken or not isinstance(token, str) or not token.isascii()
+                            or not secrets.compare_digest(token, reconnectToken)):
+                        await ws.send_json({"type": "expired"})
+                        return
+            elif sessions.get(sessionId) is not session:
+                await ws.send_json({"type": "expired"})
+                return
+            elif role == "admin":
                 if adminName(ws) != session.owner:
                     await ws.close(code=4003)
                     return
@@ -469,10 +695,10 @@ def createApp(mode: str | None, config: dict, recordingsPath: Path | None = None
                 role = "participant"
                 clientId, reconnectToken = session.observerIdentity(token)
             elif validId(clientId):
-                invite = session.participantToken if role == "participant" else session.recorderToken
                 reconnectToken = session.reconnects.get((role, clientId))
+                invited = token == session.recorderToken and session.state not in ("stopping", "finished")
                 if (clientId in observers.values() or not isinstance(token, str)
-                        or (token != reconnectToken and (token != invite or session.state in ("stopping", "finished")))):
+                        or (token != reconnectToken and not invited)):
                     await ws.close(code=1008)
                     return
                 if not reconnectToken:

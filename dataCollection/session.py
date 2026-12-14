@@ -81,7 +81,7 @@ class Participant:
     lastTap: dict | None = None
 
 class Session:
-    def __init__(self, mode: str, config: dict, root: Path, owner: str):
+    def __init__(self, mode: str, config: dict, root: Path, owner: str, joinCode: str):
         self.mode = mode
         self.owner = owner
         startedAt = datetime.now(timezone.utc)
@@ -90,13 +90,14 @@ class Session:
                                prompted=mode == "prompted")
         self.metadata = {"sessionId": self.sessionId, "mode": mode, "owner": owner, "state": "waiting",
                          "audioFormat": config["recording"]["format"], "observerIds": [],
+                         "uploadStatus": "pending", "uploadSource": "recorder",
                          "settingsHistory": [{"serverMs": self.now(), "settings": config[mode]}]}
         self.root = root
         recording = config["recording"]
         bitrate = 48000 * 32 if recording["format"] == "pcm" else recording["audioBitrate"]
         self.minimumBytes = bitrate / 8 * recording["expectedDurationMin"] * 60 * 2
         self.retentionStart = None
-        self.participantToken = secrets.token_urlsafe(32)
+        self.joinCode = joinCode
         self.recorderToken = secrets.token_urlsafe(32)
         self.clients = {}
         self.observerInvites = {}
@@ -188,8 +189,15 @@ class Session:
         self.saveCollection(connections=True)
 
     def audioProgress(self):
-        return {"bytes": self.storage.audioBytes, "complete": self.storage.audioComplete,
+        return {"status": self.metadata["uploadStatus"], "source": self.metadata["uploadSource"],
+                "bytes": self.storage.audioBytes, "complete": self.storage.audioComplete,
                 "file": self.storage.audioPath.name if self.storage.audioComplete else None}
+
+    def cancelUpload(self):
+        if self.state == "waiting" or self.metadata["uploadSource"] != "recorder":
+            raise ValueError("No recorder upload is pending.")
+        self.storage.discardAudio()
+        self.transition(self.state, uploadStatus="failed")
 
     def observerIdentity(self, token):
         if not isinstance(token, str):
@@ -256,6 +264,7 @@ class Session:
         elif client.role == "recorder":
             view["assigned"] = client.clientId == self.recorderId
             view["originalPage"] = client.clockId == self.recorderClockId
+            view["upload"] = self.audioProgress()
         else:
             recorder = self.clients.get(("recorder", self.recorderId))
             recorderConnected = bool(recorder and recorder.connected)
@@ -291,7 +300,7 @@ class Session:
                 warnings.append("Recorder page changed. Check the phone and recover the saved recording.")
             view.update({
                 "participants": participants, "connectedCount": connectedCount,
-                "owner": self.owner, "lecturerID": self.metadata.get("lecturerID"),
+                "owner": self.owner, "joinCode": self.joinCode, "lecturerID": self.metadata.get("lecturerID"),
                 "lectureInfo": self.metadata.get("lectureInfo"),
                 "reportCount": self.reportCount, "warnings": warnings, "freeBytes": freeBytes,
                 "settings": self.settingsHistory[-1]["settings"], "minimumParticipants": minimumParticipants,
@@ -431,7 +440,15 @@ class Session:
         if self.recorderId != client.clientId:
             raise ValueError("This device is not the assigned recorder.")
 
-        if kind == "recorderStarted":
+        if kind == "cancelUpload":
+            self.cancelUpload()
+        elif kind == "pauseUpload":
+            if (self.state == "waiting" or self.metadata["uploadSource"] != "recorder"
+                    or self.metadata["uploadStatus"] in ("failed", "complete") or type(data.get("paused")) is not bool):
+                raise ValueError("This upload cannot be paused or resumed.")
+            status = "uploading" if self.storage.audioBytes else "pending"
+            self.transition(self.state, uploadStatus="paused" if data["paused"] else status)
+        elif kind == "recorderStarted":
             stamp = self.timing(data.get("timing"))
             if (self.audioStart is not None or self.state not in ("starting", "stopping")
                     or stamp["clockId"] != self.recorderClockId):
@@ -456,6 +473,11 @@ class Session:
             outcome = "interrupted" if data.get("status") == "interrupted" else "finished"
             reason = data.get("reason")
             details = {"finishReason": reason} if outcome == "interrupted" and isinstance(reason, str) else {}
+            if outcome == "finished" and type(data.get("bytes")) is int and data["bytes"] > 0:
+                details["recordedBytes"] = data["bytes"]
+            if data.get("canUpload") is False:
+                self.storage.discardAudio()
+                details["uploadStatus"] = "failed"
             if stamp and self.audioStart is not None:
                 details.update(audioEndRelativeMs=recordingEnd - self.audioStart,
                                audioEndUncertaintyMs=stamp["uncertaintyMs"] + self.metadata["audioStartUncertaintyMs"])
@@ -590,6 +612,7 @@ class Session:
     def endReporting(self, endMs):
         # An offline recorder can report an earlier stop after a prompt has timed out.
         self.stopRequestedMs = endMs
+        self.joinCode = None
         self.observerInvites.clear()
         for prompt in self.prompts.values():
             if prompt["outcome"] != "answered":

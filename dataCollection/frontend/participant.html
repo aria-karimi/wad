@@ -10,6 +10,12 @@
 <body>
 <main class="participant">
     <h1 id="title">When Attention Drops</h1>
+    <form id="codeForm" class="panel" method="post" hidden>
+        <label for="joinCode">Six-digit session code</label>
+        <input id="joinCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               autocomplete="off" placeholder="000000" title="Enter all six digits, including any leading zeros." required>
+        <button id="submitCode" type="submit" class="primary">Join Session</button>
+    </form>
     <section id="consent" hidden>
         <p>This study compares self-reported attention with the content and delivery of a recorded lecture.</p>
         <p>We use a random identifier to record when you connect or disconnect, your responses and their timing, and whether each prompt was shown and answered. This page does not ask for your name or use your microphone. A separate phone records lecture audio and sends a copy to the study computer. The recording may pick up voices in the room.</p>
@@ -33,6 +39,8 @@
             <button type="button" data-value="1">Fully focused</button>
         </div>
     </section>
+    <button id="anotherSession" type="button" class="primary" hidden>Join another session</button>
+    <p id="delivery" class="muted" role="status" hidden>Sending pending reports before switching sessions…</p>
     <p id="connection" class="muted" role="status">Connecting…</p>
     <p id="problem" class="error" role="alert" hidden></p>
     <button id="backup" type="button" hidden>Save pending data</button>

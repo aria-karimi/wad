@@ -8,6 +8,9 @@ if (observer) {
         "registry linking your name to your identifier across lectures. The lecture files use only your identifier.";
 }
 const clock = new Clock(connection);
+const codeForm = byId("codeForm");
+codeForm.hidden = observer || !!connection.sessionId;
+byId("connection").hidden = !codeForm.hidden;
 let view;
 let consentPending = false;
 let lastTap;
@@ -44,6 +47,10 @@ function showProblem(message) {
 
 function updateBackup() {
     const pending = connection.pending(false);
+    const sending = !byId("anotherSession").hidden && pending.some(item =>
+        item.sessionId === connection.sessionId && item.clientId === connection.clientId && !item.rejected);
+    byId("anotherSession").disabled = sending;
+    byId("delivery").hidden = !sending;
     byId("backup").hidden = !pending.some(item => item.rejected || item.sessionId !== connection.sessionId) &&
         (connection.connected && byId("problem").hidden || !pending.length);
 }
@@ -144,8 +151,9 @@ function render() {
     byId("selfCaught").hidden = !(active && view.mode === "selfCaught" && clock.estimate);
     byId("title").hidden = active;
     let message = "";
-    if (closed) message = "This session has ended. Thank you for taking part. " +
-        (observer ? "Scan your new observer QR code for the next lecture." : "Scan the new participant QR code for the next lecture.");
+    byId("anotherSession").hidden = observer || !closed;
+    if (closed) message = "This session has ended. Thank you for taking part." +
+        (observer ? " Scan your new observer QR code for the next lecture." : "");
     else if (view.registered && !active) message = "You’re ready. Please wait for the session to begin.";
     else if (active && !clock.estimate) message = "Synchronizing clocks…";
     else if (active && view.mode === "prompted") message = "Leave this page visible to receive questions.";
@@ -167,6 +175,8 @@ function interactionTime(event) {
 }
 
 connection.addEventListener("welcome", ({detail}) => {
+    codeForm.hidden = true;
+    codeForm.reset();
     const pending = connection.pending();
     const queuedTap = pending.findLast(item => item.kind === "attentionLapse" && !item.rejected);
     lastTap = queuedTap ? {...queuedTap.data.timing, eventId: queuedTap.eventId,
@@ -181,12 +191,22 @@ connection.addEventListener("state", ({detail}) => {
 connection.addEventListener("promptCuePreview", () => {
     if (!document.hidden && view?.registered && view.mode === "prompted" && view.state === "waiting") showPromptCue();
 });
-connection.addEventListener("ended", () => {
+connection.addEventListener("ended", ({detail}) => {
     view = null;
     clearPromptCue();
     hidePrompt();
     byId("title").hidden = false;
-    for (const id of ["consent", "selfCaught", "message"]) byId(id).hidden = true;
+    for (const id of ["consent", "selfCaught", "message", "anotherSession"]) byId(id).hidden = true;
+    if (!observer) {
+        lastDisplayClientMs = undefined;
+        clock.estimate = null;
+        codeForm.hidden = false;
+        byId("submitCode").disabled = false;
+        byId("connection").hidden = true;
+        byId("problem").hidden = !detail;
+        if (detail) showProblem(detail);
+        byId("joinCode").select();
+    }
     if (wakeLock && !wakeLock.released) void wakeLock.release();
     updateBackup();
 });
@@ -207,6 +227,16 @@ document.addEventListener("visibilitychange", () => {
     if (document.hidden) clearPromptCue();
     render();
 });
+codeForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (observer || byId("submitCode").disabled) return;
+    byId("submitCode").disabled = true;
+    byId("problem").hidden = true;
+    byId("connection").hidden = false;
+    connection.join(byId("joinCode").value);
+});
+byId("anotherSession").addEventListener("click", () => connection.endSession(""));
+updateBackup();
 byId("backup").addEventListener("click", () => connection.exportPending());
 byId("join").addEventListener("click", () => {
     if (!connection.connected || consentPending) return;

@@ -62,6 +62,7 @@
                         <th scope="col">Reports</th>
                         <th scope="col">Status</th>
                         <th scope="col">Download</th>
+                        <th scope="col">Actions</th>
                     </tr>
                 </thead>
                 <tbody id="recordingsList"></tbody>
@@ -83,6 +84,17 @@
         </form>
     </section>
     <div id="dashboard" hidden>
+        <section id="participantAccess" class="panel" hidden>
+            <a href="/participant.svg" download="wad-participant.svg">
+                <img id="participantQr" src="/participant.svg" width="192" height="192" alt="Download the permanent participant QR code">
+            </a>
+            <div>
+                <h2>Participant join code</h2>
+                <strong id="joinCode"></strong>
+                <a id="participantLink"></a>
+                <div><a href="/qr" target="_blank" rel="noopener">Show QR code</a></div>
+            </div>
+        </section>
         <section class="panel">
             <h2>Session</h2>
             <dl id="sessionSummary" class="summary"></dl>
@@ -121,25 +133,17 @@
             <ul id="warnings" class="warnings" aria-label="Warnings"></ul>
         </section>
         <section class="panel">
-            <h2>Join links</h2>
+            <h2>Private invitations</h2>
             <form id="linksForm">
                 <label for="publicUrl">Public application URL</label>
                 <div class="actions">
                     <input id="publicUrl" type="url" required autocomplete="off">
-                    <button id="generate" type="submit">Generate QR codes</button>
+                    <button id="generate" type="submit">Generate recorder QR code</button>
                 </div>
             </form>
-            <div id="links" class="columns" hidden>
-                <div>
-                    <h3>Participant</h3>
-                    <img id="participantQr" width="216" height="216" alt="Participant join QR code">
-                    <a id="participantLink"></a>
-                </div>
-                <div>
-                    <h3>Recorder</h3>
-                    <img id="recorderQr" width="216" height="216" alt="Protected recorder QR code">
-                    <a id="recorderLink">Open protected recorder link</a>
-                </div>
+            <div id="links" hidden>
+                <img id="recorderQr" width="216" height="216" alt="Protected recorder QR code">
+                <a id="recorderLink">Open protected recorder link</a>
             </div>
         </section>
         <details class="panel" id="observers">

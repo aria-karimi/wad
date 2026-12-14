@@ -13,6 +13,12 @@ promptFields = ["promptGroupId", "participantId", "issuedRelativeMs", "displayed
 connectionFields = ["participantId", "event", "audioRelativeMs"]
 wavHeader = Struct("<4sI4s4sIHHIIHHH4sII4sI")
 
+def pcmHeader(totalBytes):
+    if totalBytes <= 0 or totalBytes % 4 or totalBytes + wavHeader.size - 8 > 0xffffffff:
+        raise ValueError("Invalid PCM data for a WAV file.")
+    return wavHeader.pack(b"RIFF", totalBytes + wavHeader.size - 8, b"WAVE", b"fmt ", 18,
+                          3, 1, 48000, 192000, 4, 32, 0, b"fact", 4, totalBytes // 4, b"data", totalBytes)
+
 def savePrivateJson(path: Path, data: dict):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", dir=path.parent, prefix=path.stem + ".", suffix=".tmp",
@@ -99,18 +105,45 @@ class Storage:
                 raise
         self.audioBytes += len(data)
 
+    def discardAudio(self):
+        if self.audioComplete:
+            raise ValueError("Audio is already complete.")
+        self.audioPath.unlink(missing_ok=True)
+        self.audioBytes = 0
+
+    def finishBackup(self, audioFormat: str):
+        # A phone export already contains its container header, including for PCM.
+        with self.audioPath.open("rb") as file:
+            header = file.read(wavHeader.size)
+        if self.audioBytes <= wavHeader.size:
+            raise ValueError("The audio file is too short.")
+        if audioFormat == "pcm" or header.startswith(b"RIFF"):
+            if header != pcmHeader(self.audioBytes - wavHeader.size):
+                raise ValueError("Select the original WAV exported by the recorder.")
+            extension = "wav"
+        elif header.startswith(b"\x1aE\xdf\xa3"):
+            extension = "webm" if b"webm" in header else "mka"
+        elif header[4:8] == b"ftyp":
+            extension = "m4a"
+        elif header.startswith(b"OggS"):
+            extension = "ogg"
+        elif header.startswith((b"\xff\xf1", b"\xff\xf9")):
+            extension = "aac"
+        else:
+            raise ValueError("Select a supported audio file exported by the recorder.")
+        self.audioPath = self.audioPath.replace(self.path / f"audio.{extension}")
+        self.audioComplete = True
+
     def finishAudio(self, totalBytes: int, mimeType: str):
         if totalBytes <= 0 or totalBytes != self.audioBytes:
             raise ValueError("Audio upload is incomplete.")
         if self.audioComplete:
             return
         if self.audioHeaderBytes:
-            if mimeType != "audio/wav" or totalBytes % 4 or totalBytes + wavHeader.size - 8 > 0xffffffff:
+            if mimeType != "audio/wav":
                 raise ValueError("Invalid PCM data for a WAV file.")
-            header = wavHeader.pack(b"RIFF", totalBytes + wavHeader.size - 8, b"WAVE", b"fmt ", 18,
-                                    3, 1, 48000, 192000, 4, 32, 0, b"fact", 4, totalBytes // 4, b"data", totalBytes)
             with self.audioPath.open("r+b") as file:
-                file.write(header)
+                file.write(pcmHeader(totalBytes))
                 file.flush()
                 os.fsync(file.fileno())
         extension = {"audio/webm": "webm", "video/webm": "webm",

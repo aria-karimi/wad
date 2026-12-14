@@ -1,4 +1,4 @@
-import {byId, Connection, download, duration} from "./connection.js";
+import {audioChecksum, byId, Connection, download, duration} from "./connection.js";
 import {Clock} from "./clock.js";
 import {PcmRecorder, pcmSampleRate, pcmBitDepth, maxPcmBytes, wavHeader} from "./pcm.js";
 
@@ -39,7 +39,10 @@ let savedChunks = 0;
 let chunkWrites = Promise.resolve();
 let uploadProgress;
 let uploadIndex = -1;
-let uploading = false;
+let uploadController;
+let uploadClosed = false;
+let uploadPaused = false;
+let retryRequested = false;
 let uploadTimer;
 let archives = [];
 const failedChunks = new Map();
@@ -76,35 +79,77 @@ function bytes(value) {
     return value < 1e6 ? `${value.toLocaleString()} bytes` : `${(value / 1e6).toFixed(1)} MB`;
 }
 
+function uploadStatus(message, backup = false) {
+    byId("upload").textContent = message;
+    byId("backupNotice").hidden = !backup;
+}
+
+function closeUpload(message, backup = true) {
+    uploadClosed = true;
+    uploadController?.abort();
+    byId("uploadControls").hidden = true;
+    uploadStatus(message, backup);
+}
+
+function checkUpload(progress) {
+    if (progress.complete) closeUpload("Complete", false);
+    else if (progress.source === "manual" || progress.status === "failed") {
+        closeUpload("Recorder upload ended · use the phone backup");
+    }
+}
+
+function retryUpload() {
+    if (uploadController) {
+        retryRequested = true;
+        uploadController.abort();
+    } else {
+        uploadProgress = null;
+        void uploadRecording();
+    }
+}
+
+function setUploadPaused(paused) {
+    if (uploadClosed || paused === uploadPaused) return;
+    uploadPaused = paused;
+    byId("pauseUpload").textContent = paused ? "Resume upload" : "Pause upload";
+    byId("retryUpload").hidden = paused;
+    if (paused) {
+        uploadController?.abort();
+        uploadStatus("Paused · audio stays on this device", true);
+    } else {
+        uploadStatus("Resuming upload…");
+        retryUpload();
+    }
+}
+
 async function audioRequest(method, query = "", body) {
     const headers = {Authorization: `Bearer ${connection.token}`, "X-Recorder-Id": connection.clientId};
-    if (body) {
-        const digest = await crypto.subtle.digest("SHA-256", await body.arrayBuffer());
-        headers["X-Audio-Sha256"] = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-    }
+    if (body) headers["X-Audio-Sha256"] = await audioChecksum(body);
+    const timeout = AbortSignal.timeout(Math.ceil(connection.config.connection.heartbeatIntervalSec * 3000));
     const response = await fetch(`/recording/${connection.sessionId}/audio${query}`, {
-        method, body, signal: AbortSignal.timeout(Math.ceil(connection.config.connection.heartbeatIntervalSec * 3000)),
-        headers
+        method, body, headers, signal: AbortSignal.any([timeout, uploadController.signal])
     });
     if (!response.ok) throw new Error(`Audio upload returned HTTP ${response.status}.`);
     uploadProgress = await response.json();
-    byId("upload").textContent = uploadProgress.complete ? "Complete" : `${bytes(uploadProgress.bytes)} saved on server`;
+    checkUpload(uploadProgress);
+    if (!uploadClosed && !uploadPaused) uploadStatus(`${bytes(uploadProgress.bytes)} saved on server`);
 }
 
 async function uploadRecording() {
-    if (uploading || uploadProgress?.complete || !view?.assigned || connection.sessionChanged || view.state === "waiting") return;
-    uploading = true;
+    if (uploadController || uploadClosed || uploadPaused || !view?.assigned ||
+        connection.sessionChanged || view.state === "waiting" || view.upload.status === "paused") return;
+    uploadController = new AbortController();
     const sessionId = connection.sessionId;
     try {
         if (!uploadProgress) await audioRequest("GET");
-        while (!uploadProgress.complete) {
+        while (!uploadClosed && !uploadPaused) {
             const range = IDBKeyRange.bound([sessionId, uploadIndex], [sessionId, []], true);
             const [chunk] = await transaction(["chunks"], "readonly", tx => tx.objectStore("chunks").getAll(range, 1));
-            if (!chunk) break;
+            if (!chunk || uploadClosed || uploadPaused) break;
             const end = chunk.offset + chunk.blob.size;
             while (uploadProgress.bytes < end) {
                 if (uploadProgress.bytes < chunk.offset) {
-                    byId("upload").textContent = "Partial upload · earlier audio is missing from phone storage";
+                    uploadStatus("Earlier audio is missing from phone storage", true);
                     return;
                 }
                 const start = uploadProgress.bytes - chunk.offset;
@@ -113,20 +158,25 @@ async function uploadRecording() {
             }
             uploadIndex = chunk.index;
         }
-        if (!uploadProgress.complete && view.state === "finished") {
+        if (!uploadClosed && !uploadPaused && view.state === "finished") {
             const record = await transaction(["recordings"], "readonly", tx => tx.objectStore("recordings").get(sessionId));
             if (record?.uploadBytes > 0 && uploadProgress.bytes === record.uploadBytes) {
                 const params = new URLSearchParams({totalBytes: record.uploadBytes, mimeType: record.mimeType});
                 await audioRequest("POST", `?${params}`);
-            } else if (record && !record.uploadBytes) {
-                byId("upload").textContent = "Partial upload · keep the phone copy";
+            } else if (!record?.uploadBytes) {
+                uploadStatus("Cannot finalize the upload · check the local recording", true);
             }
         }
     } catch {
         uploadProgress = null;
-        byId("upload").textContent = "Waiting to retry · audio stays on phone";
+        if (!uploadClosed && !uploadPaused) uploadStatus("Waiting to retry · audio stays on this device", true);
     } finally {
-        uploading = false;
+        uploadController = null;
+        if (retryRequested) {
+            retryRequested = false;
+            uploadProgress = null;
+            void uploadRecording();
+        }
     }
 }
 
@@ -470,7 +520,8 @@ async function finishRecording(timing, reason) {
     }
     phase = recordingError ? "error" : "finished";
     connection.event("recorderStopped", {
-        status: recordingError ? "interrupted" : "finished", reason: recordingError || reason, timing, ...progress()
+        status: recordingError ? "interrupted" : "finished", reason: recordingError || reason, timing, ...progress(),
+        canUpload: !!localRecording?.uploadBytes
     });
     if (recordingError) showProblem(recordingError);
     await refreshArchives(connection.sessionId);
@@ -557,6 +608,12 @@ connection.addEventListener("rejected", ({detail}) => {
 });
 connection.addEventListener("state", ({detail}) => {
     view = detail;
+    if (view.assigned) {
+        checkUpload(view.upload);
+        const change = connection.pending().findLast(item => item.kind === "pauseUpload" && !item.rejected);
+        setUploadPaused(change?.data.paused ?? (view.upload.status === "paused"));
+        byId("uploadControls").hidden = uploadClosed || view.state === "waiting";
+    }
     if (view.assigned && view.originalPage) {
         if (view.state === "starting" && phase === "ready") void beginRecording();
         if (["starting", "stopping"].includes(view.state) && phase === "error" && !localRecording) {
@@ -571,6 +628,7 @@ connection.addEventListener("state", ({detail}) => {
 });
 connection.addEventListener("ended", () => {
     clearInterval(uploadTimer);
+    if (view?.assigned && !uploadClosed && view.state !== "waiting") closeUpload("Upload no longer available");
     if (["preparing", "ready"].includes(phase)) {
         phase = "idle";
         releaseMicrophone();
@@ -584,6 +642,9 @@ connection.addEventListener("ended", () => {
 });
 connection.addEventListener("disconnect", render);
 connection.addEventListener("welcome", () => {
+    if (connection.pending().some(item => item.kind === "cancelUpload" && !item.rejected)) {
+        closeUpload("Upload stopped · waiting for server confirmation");
+    }
     sendProgress();
     clearInterval(uploadTimer);
     uploadTimer = setInterval(uploadRecording, connection.config.connection.reconnectIntervalSec * 1000);
@@ -598,11 +659,21 @@ document.addEventListener("visibilitychange", () => {
     if (!document.hidden && ["ready", "recording", "starting"].includes(phase)) void lockScreen();
 });
 byId("prepare").addEventListener("click", prepare);
+byId("retryUpload").addEventListener("click", retryUpload);
+byId("pauseUpload").addEventListener("click", () => {
+    connection.event("pauseUpload", {paused: !uploadPaused});
+    setUploadPaused(!uploadPaused);
+});
+byId("cancelUpload").addEventListener("click", () => {
+    if (!confirm("Permanently cancel this upload and discard partial audio on the server? This leaves local recording and saved audio untouched.")) return;
+    closeUpload("Upload stopped · waiting for server confirmation");
+    connection.event("cancelUpload");
+});
 byId("emergency").addEventListener("click", () => requestStop("emergencyLocalStop"));
 byId("recover").addEventListener("click", () => {
     if (!window.confirm("Confirm that the original recorder page has stopped. Saved chunks will remain available.")) return;
     const reason = "The original recorder page was interrupted. The audio end time is unknown.";
-    connection.event("recorderStopped", {status: "interrupted", reason});
+    connection.event("recorderStopped", {status: "interrupted", reason, canUpload: false});
 });
 byId("archive").addEventListener("change", updateArchive);
 for (const type of ["audio", "metadata"]) {

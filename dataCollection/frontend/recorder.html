@@ -27,6 +27,12 @@
             <dt>Storage</dt><dd id="storage">Not checked</dd>
             <dt>Screen wake lock</dt><dd id="screen">Inactive</dd>
         </dl>
+        <div class="actions" id="uploadControls" hidden>
+            <button type="button" id="pauseUpload">Pause upload</button>
+            <button type="button" id="retryUpload">Retry upload</button>
+            <button type="button" id="cancelUpload" class="danger">Cancel upload</button>
+        </div>
+        <p id="backupNotice" class="warnings" role="alert" hidden>After recording stops, download the audio and timing JSON separately from <strong>Local recordings</strong> on this device. Keep both files until the server copy is verified.</p>
         <div class="actions">
             <button id="prepare" type="button" class="primary" disabled>Enable microphone</button>
             <button id="emergency" type="button" class="danger" hidden>Emergency stop</button>

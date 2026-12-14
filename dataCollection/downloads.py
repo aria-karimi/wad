@@ -6,9 +6,9 @@ from pathlib import Path
 
 logger = logging.getLogger("wad.collection")
 dataNames = ("session.json", "reports.csv", "prompts.csv", "connections.csv")
-audioExtensions = ("wav", "webm", "m4a", "mp4", "ogg", "aac", "audio")
+audioExtensions = ("wav", "webm", "mka", "m4a", "mp4", "ogg", "aac", "audio")
 
-def recordingFiles(root: Path, sessionId: str, retained: bool):
+def recordingFiles(root: Path, sessionId: str):
     directory = root / sessionId
     if not re.fullmatch(r"[A-Za-z0-9_-]+", sessionId) or directory.is_symlink() or not directory.is_dir():
         return None
@@ -25,17 +25,14 @@ def recordingFiles(root: Path, sessionId: str, retained: bool):
     data = [files[name] for name in dataNames if name in files]
     audio = [path for path in files.values() if path.stem in ("audio", sessionId)
              and path.suffix[1:] in audioExtensions and path.stat().st_size]
-    # A retained session can still append to or rename audio.partial.
-    if not retained and not audio and "audio.partial" in files:
-        audio.append(files["audio.partial"])
     return metadata, data, audio
 
-def listRecordings(root: Path, retained: set):
+def listRecordings(root: Path):
     recordings = []
     for directory in sorted(root.glob("*/"), reverse=True):
         sessionId = directory.name
         try:
-            recording = recordingFiles(root, sessionId, sessionId in retained)
+            recording = recordingFiles(root, sessionId)
             if not recording:
                 continue
             metadata, data, audio = recording
@@ -51,7 +48,6 @@ def listRecordings(root: Path, retained: set):
                             reporters.add(row["participantId"])
             finished = metadata.get("state") == "finished"
             interrupted = metadata.get("recordingOutcome") == "interrupted"
-            partial = bool(audio and audio[0].name == "audio.partial")
             stats = metadata.get("participantStats")
             required = {"reports.csv"}
             if isinstance(stats, dict):
@@ -62,7 +58,7 @@ def listRecordings(root: Path, retained: set):
                 status = "Recording in progress"
             elif interrupted:
                 status = "Interrupted"
-            elif not audio or partial or not required.issubset(names):
+            elif not audio or not required.issubset(names):
                 status = "Incomplete"
             else:
                 status = "Complete"
@@ -71,8 +67,9 @@ def listRecordings(root: Path, retained: set):
                 "durationMs": metadata.get("audioEndRelativeMs"), "reports": reports,
                 "registered": stats.get("registered") if isinstance(stats, dict) else None,
                 "reporters": len(reporters) if reports is not None else None,
-                "status": status, "finished": finished, "partial": partial,
-                "uploadPending": finished and not audio and sessionId in retained,
+                "status": status, "finished": finished,
+                "uploadStatus": metadata.get("uploadStatus", "complete" if audio else "failed"),
+                "uploadSource": metadata.get("uploadSource"),
                 "audioBytes": sum(path.stat().st_size for path in audio)
             })
         except (OSError, ValueError, csv.Error):
