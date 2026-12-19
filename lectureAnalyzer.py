@@ -7,13 +7,13 @@ from nlp.semantic import SemanticAnalyzer
 from aggregation.aggregation import FeatureAggregator
 
 class LectureAnalyzer:
-    def __init__(self, audioPath: str | Path, lectureID: str):
+    def __init__(self, audioPath: str | Path, lectureID: str, mod: str = "default"):
         self.audioPath = Path(audioPath)
         self.lectureID = lectureID
-
+        self.mod = mod      # "default": fixed 10 s windows (prediction); "promtedTimes": audio.txt (training)
     def extractFeatures(self):
         print("Initializing analyzers...", flush=True)
-        audioInput = AudioInput(self.lectureID)
+        audioInput = AudioInput(self.lectureID,self.mod)
         acoustic = AcousticAnalyzer()
         transcriber = Transcriber()
         linguistic = LinguisticAnalyzer()

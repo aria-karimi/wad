@@ -18,7 +18,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     lectureID = args.audioPath.stem
 
-    analyzer = LectureAnalyzer(args.audioPath, lectureID)
+    analyzer = LectureAnalyzer(args.audioPath, lectureID, mode="default")
     features = analyzer.extractFeatures()
 
     predictor = AttentionPredictor()
