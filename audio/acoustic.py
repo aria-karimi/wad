@@ -96,6 +96,7 @@ class AcousticAnalyzer:
             "averagePauseDuration": averagePauseDuration,
             "pitchVariation": pitchVariation,
             "loudnessVariation": loudnessVariation,
+            "windowLength": float(window.endSec - window.startSec),
         }
         return FeatureWindow(
             lectureID=window.lectureID,
