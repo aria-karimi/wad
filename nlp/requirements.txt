@@ -3,3 +3,5 @@ numpy
 silero-vad
 spacy
 sentence-transformers
+transformers
+torch

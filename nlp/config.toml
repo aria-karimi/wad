@@ -33,3 +33,14 @@ historyWindowCount = 5          # Preceding audio window indices used for semant
 enabledFeatures = [
     "semanticShift",            # Cosine distance between current and preceding content embeddings
 ]
+
+[topicSegmentation]
+modelName = "BlueOrangeDigital/distilbert-cross-segment-document-chunking"
+device = "auto"
+contextSentenceCount = 3
+boundaryThreshold = 0.8
+minTopicDurationSec = 30.0
+batchSize = 16
+rightContextFirst = true        # The model card's training description places right context first,
+                                # but its usage example does the opposite.
+                                # Tests and validations are needed to remove this field.
