@@ -6,6 +6,7 @@ from nlp.linguistic import LinguisticAnalyzer
 from nlp.semantic import SemanticAnalyzer
 from aggregation.aggregation import FeatureAggregator
 from shared.contracts import FeatureWindow
+from nlp.topicSegmentation import TopicSegmenter
 
 class LectureAnalyzer:
     def __init__(self, audioPath: str | Path, lectureID: str):
@@ -19,6 +20,7 @@ class LectureAnalyzer:
         transcriber = Transcriber()
         linguistic = LinguisticAnalyzer()
         semantic = SemanticAnalyzer()
+        topicSegmenter = TopicSegmenter()
         self.aggregator = FeatureAggregator(self.lectureID)
         self.transcript = []
         self.windowTimes = []
@@ -53,6 +55,11 @@ class LectureAnalyzer:
             linguistic.accumulateTranscript(segment)
             semantic.accumulateTranscript(segment)
         linguistic.flush()
+        for sentence in linguistic.sentences:
+            topicSegmenter.accumulateSentence(sentence)
+        self.aggregator.addBoundaries(
+            topicSegmenter.extractBoundaries(windows, final=True)
+        )
         for window in windows:
             self.aggregator.addFeatures(
                 linguistic.extractFeatures(window)
