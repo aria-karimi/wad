@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>WAD · Administrator</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+<main>
+    <header>
+        <div class="actions adminHeader">
+            <h1>WAD Administrator</h1>
+            <div class="actions">
+                <span id="account" class="muted"></span>
+                <button type="button" id="logout">Log out</button>
+            </div>
+        </div>
+        <p id="connection" class="muted" role="status">Connecting…</p>
+    </header>
+    <nav class="actions" aria-label="Administration">
+        <button id="sessionsTab" type="button" aria-controls="sessionsPanel newSession" aria-pressed="true">Sessions</button>
+        <button id="dashboardTab" type="button" aria-controls="dashboard" aria-pressed="false" disabled>Dashboard</button>
+        <button id="recordingsTab" type="button" aria-controls="recordingsPanel" aria-pressed="false">Recordings</button>
+    </nav>
+    <p id="problem" class="error" role="alert" hidden></p>
+    <section class="panel" id="sessionsPanel">
+        <h2>Active sessions</h2>
+        <p id="sessionsStatus" role="status" class="muted">Loading sessions…</p>
+        <div class="tableScroll" id="sessionsTable" hidden>
+            <table aria-label="Active sessions">
+                <thead>
+                    <tr>
+                        <th scope="col">Lecturer</th>
+                        <th scope="col">Mode</th>
+                        <th scope="col">Owner</th>
+                        <th scope="col">State</th>
+                        <th scope="col">Connected</th>
+                        <th scope="col">Reports</th>
+                        <th scope="col">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="sessionsList"></tbody>
+            </table>
+        </div>
+    </section>
+    <section class="panel" id="recordingsPanel" hidden>
+        <div class="actions">
+            <h2>Recordings</h2>
+            <button id="refreshRecordings" type="button">Refresh</button>
+        </div>
+        <p class="muted">Full ZIP includes audio. Data only includes the session JSON and available CSV files.</p>
+        <p id="recordingsStatus" role="status"></p>
+        <div class="tableScroll" id="recordingsTable" hidden>
+            <table aria-label="Recorded lectures">
+                <thead>
+                    <tr>
+                        <th scope="col">Session (UTC)</th>
+                        <th scope="col">Owner</th>
+                        <th scope="col">Lecturer</th>
+                        <th scope="col">Duration</th>
+                        <th scope="col">Participants</th>
+                        <th scope="col">Reports</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Download</th>
+                        <th scope="col">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="recordingsList"></tbody>
+            </table>
+        </div>
+    </section>
+    <section class="panel" id="newSession" hidden>
+        <h2>New session</h2>
+        <form id="newSessionForm">
+            <label for="collectionMode">Collection mode</label>
+            <div class="actions">
+                <select id="collectionMode" required>
+                    <option value="" selected disabled>Select a mode</option>
+                    <option value="selfCaught">Self-caught</option>
+                    <option value="prompted">Prompted</option>
+                </select>
+                <button id="createSession" type="submit" class="primary" disabled>Create session</button>
+            </div>
+        </form>
+    </section>
+    <div id="dashboard" hidden>
+        <p id="emergencyNotice" class="panel" role="status" hidden></p>
+        <section id="participantAccess" class="panel" hidden>
+            <a href="/participant.svg" download="wad-participant.svg">
+                <img src="/participant.svg" width="192" height="192" alt="Download the permanent participant QR code">
+            </a>
+            <div>
+                <h2>Participant join code</h2>
+                <strong id="joinCode"></strong>
+                <a id="participantLink"></a>
+                <div><a href="/qr" target="_blank" rel="noopener">Show QR code</a></div>
+            </div>
+        </section>
+        <section class="panel">
+            <h2>Session</h2>
+            <dl id="sessionSummary" class="summary"></dl>
+            <label for="lecturerID">Lecturer ID</label>
+            <div class="actions">
+                <input id="lecturerID" type="text" autocomplete="off" required disabled>
+                <button id="start" type="button" class="primary" disabled>Start session</button>
+                <button id="cancel" type="button" class="danger" hidden>Cancel session</button>
+                <button id="stop" type="button" class="danger" disabled>Stop session</button>
+                <button id="finalize" type="button" class="danger" hidden>Finalize interrupted session</button>
+            </div>
+            <details id="lectureDetails">
+                <summary>Optional lecture information</summary>
+                <fieldset id="lectureInfo" disabled>
+                    <div class="columns settingsFields">
+                        <div>
+                            <label for="courseID">Course ID</label>
+                            <input id="courseID" type="text" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="lectureTopic">Lecture topic</label>
+                            <input id="lectureTopic" type="text" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="lectureType">Lecture type</label>
+                            <input id="lectureType" type="text" placeholder="e.g. Problem solving" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="estimatedAttendance">Estimated attendance</label>
+                            <input id="estimatedAttendance" type="number" min="0" step="1" autocomplete="off">
+                        </div>
+                    </div>
+                    <label for="sessionNotes">Session notes</label>
+                    <textarea id="sessionNotes" rows="3" autocomplete="off"></textarea>
+                </fieldset>
+            </details>
+            <ul id="warnings" class="warnings" aria-label="Warnings"></ul>
+        </section>
+        <section class="panel">
+            <h2>Private invitations</h2>
+            <form id="linksForm">
+                <label for="publicUrl">Public application URL</label>
+                <div class="actions">
+                    <input id="publicUrl" type="url" required autocomplete="off">
+                    <button id="generate" type="submit">Generate recorder QR code</button>
+                </div>
+            </form>
+            <div id="recorderCode" hidden>
+                <img id="recorderQr" width="216" height="216" alt="Protected recorder QR code">
+                <a id="recorderLink">Open protected recorder link</a>
+            </div>
+        </section>
+        <details class="panel" id="observers">
+            <summary>Observers</summary>
+            <p class="muted">Register each observer once. Share their QR code privately for this lecture.</p>
+            <label for="observerId">Registered observer</label>
+            <div class="actions">
+                <select id="observerId" disabled></select>
+                <button id="generateObserver" type="button" disabled>Generate QR code</button>
+                <button id="newObserver" type="button" aria-controls="observerForm" aria-expanded="false">Register new</button>
+            </div>
+            <form id="observerForm" hidden>
+                <label for="observerName">Observer name</label>
+                <div class="actions">
+                    <input id="observerName" type="text" autocomplete="off" required>
+                    <button type="submit" class="primary">Register</button>
+                </div>
+            </form>
+            <p id="observerError" class="error" role="alert" hidden></p>
+            <div id="observerCode" hidden>
+                <img id="observerQr" width="240" height="240" alt="Private observer QR code">
+                <a id="observerLink">Open private observer link</a>
+            </div>
+            <p id="observerStatus" role="status" class="muted"></p>
+        </details>
+        <section class="panel">
+            <h2>Recorder</h2>
+            <dl id="recorderSummary" class="summary"></dl>
+        </section>
+        <section class="panel">
+            <h2>Participants</h2>
+            <p id="participantCount"></p>
+            <div class="tableScroll">
+                <table>
+                    <thead><tr><th scope="col">Participant ID</th><th scope="col">Connection</th><th scope="col">Clock</th></tr></thead>
+                    <tbody id="participants"></tbody>
+                </table>
+            </div>
+        </section>
+        <section class="panel">
+            <h2>Collection settings</h2>
+            <form id="settingsForm">
+                <fieldset id="settingsControls" disabled>
+                    <div class="columns settingsFields">
+                        <div>
+                            <label id="minimumIntervalLabel" for="minimumIntervalSec">Minimum interval (seconds)</label>
+                            <input id="minimumIntervalSec" type="number" min="0.001" step="any" required>
+                        </div>
+                        <div data-prompt-setting>
+                            <label for="participantsPerPrompt">Participants per prompt</label>
+                            <input id="participantsPerPrompt" type="number" min="1" step="1" required>
+                        </div>
+                        <div data-prompt-setting>
+                            <label for="averagePromptIntervalSec">Average time between prompt events (seconds)</label>
+                            <input id="averagePromptIntervalSec" type="number" min="0.001" step="any" required>
+                        </div>
+                        <div data-prompt-setting>
+                            <label for="responseTimeoutSec">Time to answer (seconds)</label>
+                            <input id="responseTimeoutSec" type="number" min="0.001" step="any" required>
+                        </div>
+                    </div>
+                    <label class="actions" data-prompt-setting><input id="vibrateOnPrompt" type="checkbox"> Vibrate on prompt</label>
+                    <button type="submit">Apply settings</button>
+                </fieldset>
+            </form>
+            <p id="settingsStatus" class="muted" role="status" hidden></p>
+        </section>
+        <section id="promptPanel" class="panel" hidden>
+            <h2>Prompts</h2>
+            <div class="actions">
+                <button id="previewPrompt" type="button" disabled>Preview prompt</button>
+                <span id="previewStatus" class="muted" role="status"></span>
+            </div>
+            <dl id="promptSummary" class="summary"></dl>
+        </section>
+    </div>
+</main>
+</body>
+</html>

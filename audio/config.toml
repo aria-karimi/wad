@@ -1,15 +1,18 @@
-# Configuration for the recorded-audio input and acoustic analysis prototype.
+# Configuration for recorded-audio windowing and acoustic analysis.
 # All settings are required. Save this file and restart the program after editing.
 
 [audioInput]
 # Technologies: soundfile (file reading), NumPy (mono float32 arrays),
 # and Parselmouth (sample rate conversion).
 sampleRate = 16000       # Target audio sampling rate in Hz. Keep 16000 for Whisper integration.
-windowDurationSec = 10.0 # Duration of each audio window in seconds; the final window may be shorter.
+mode = "default"        # "default": fixed windows; "promtedTimes": durations from the matching TXT file.
+windowDurationSec = 10.0 # Used in default mode; the final window may be shorter.
+# In promtedTimes mode, lecture.wav reads lecture.txt: one duration in seconds per line.
+# Audio remaining after the TXT durations becomes one final window.
 
 [acoustic]
 # Technologies: Silero VAD (speech detection), Parselmouth/Praat (pitch and intensity),
-# and NumPy (standard deviation).
+# and NumPy (mean and standard deviation).
 vadThreshold = 0.5                # Speech probability threshold, between 0 and 1.
 vadMinSilenceDurationMs = 500     # Minimum silent gap separating speech regions, in milliseconds.
 vadSpeechPadMs = 0                # Extra padding on each side of a speech region, in milliseconds.
@@ -17,6 +20,8 @@ minPraatSegmentDurationSec = 0.064 # Minimum segment duration for Praat measurem
 
 enabledFeatures = [              # Comment out features that should not be included in the output.
     "pauseCount",                # Number of gaps between detected speech regions within a window.
+    "averagePauseDuration",      # Mean duration of those gaps in seconds; None when there are no pauses.
     "pitchVariation",            # Standard deviation of valid pitch measurements, in Hz.
     "loudnessVariation",         # Standard deviation of speech intensity measurements, in dB.
+    "windowLength",              # Actual window duration in seconds, in either input mode.
 ]

@@ -7,6 +7,7 @@ beamSize = 1                # Search width: positive integer, commonly 1 or 5.
 minSilenceDurationMs = 500  # Pause length required before processing speech, in milliseconds
 maxBufferDurationSec = 30   # Process this much audio even if no pause occurs, in seconds
 sampleRate = 16000          # Upstream audio sampling rate, in Hz. DON'T CHANGE! Whisper interprets NumPy audio as 16 kHz
+initialPrompt = "Um, so, uh, today we are going to, um, discuss this topic. Erm, let me explain."
 
 [linguistic]
 modelName = "en_core_web_sm"    # Model to load: e.g. "en_core_web_sm", "en_core_web_md", "en_core_web_lg"

@@ -4,3 +4,4 @@
 -r prediction/requirements.txt
 -r api/requirements.txt
 -r analysis/requirements.txt
+-r dataCollection/requirements.txt
