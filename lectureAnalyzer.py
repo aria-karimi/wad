@@ -5,6 +5,7 @@ from nlp.transcription import Transcriber
 from nlp.linguistic import LinguisticAnalyzer
 from nlp.semantic import SemanticAnalyzer
 from aggregation.aggregation import FeatureAggregator
+from shared.contracts import FeatureWindow
 
 class LectureAnalyzer:
     def __init__(self, audioPath: str | Path, lectureID: str):
@@ -27,6 +28,13 @@ class LectureAnalyzer:
         try:
             while (window := audioInput.nextWindow()) is not None:
                 windows.append(window)
+                self.aggregator.addFeatures(
+                    FeatureWindow(
+                        lectureID=window.lectureID,
+                        windowIndex=window.index,
+                        features={"elapsedLectureTime": window.startSec},
+                    )
+                )
                 self.windowTimes.append({
                     "windowIndex": window.index,
                     "startSec": window.startSec,
