@@ -32,7 +32,7 @@ class AcousticAnalyzer:
         if not isfinite(self.minPraatSegmentDurationSec) or self.minPraatSegmentDurationSec <= 0:
             raise ValueError("minPraatSegmentDurationSec must be positive and finite.")
         # Load the pretrained VAD model once and reuse it for all windows.
-        self.vadModel = load_silero_vad()
+        self.vadModel = load_silero_vad(onnx=True)
 
     def extractFeatures(self, window: AudioWindow) -> FeatureWindow:
         # Use the mono audio produced at AudioInput's configured sample rate.

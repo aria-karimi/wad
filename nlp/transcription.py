@@ -97,6 +97,7 @@ class Transcriber:
                     audio[:cut],
                     language=config["language"],
                     beam_size=config["beamSize"],
+                    initial_prompt=config.get("initialPrompt"),
                 )
                 # Finish iteration before removing any buffered audio.
                 batch = []

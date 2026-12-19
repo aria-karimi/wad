@@ -1,3 +1,9 @@
+from shared.cudaRuntime import prepareCudaRuntime
+
+# This is needed before the imports, in case cuda needs to be initialized.
+if __name__ == "__main__":
+    prepareCudaRuntime()
+
 import argparse
 from pathlib import Path
 import uvicorn
