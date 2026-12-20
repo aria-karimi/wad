@@ -162,7 +162,10 @@ class TopicSegmenter:
             (rightIDs, leftIDs) if self.rightContextFirst
             else (leftIDs, rightIDs)
         )
-        inputIDs = self.tokenizer.build_inputs_with_special_tokens(first, second)
+        # DistilBERT expects [CLS] first [SEP] second [SEP].
+        clsID = self.tokenizer.cls_token_id
+        sepID = self.tokenizer.sep_token_id
+        inputIDs = [clsID, *first, sepID, *second, sepID]
         return {"input_ids": inputIDs, "attention_mask": [1] * len(inputIDs)}
 
     def _confirmBoundaries(self, final: bool):
