@@ -290,3 +290,64 @@ h1 {
 .buttons .button {
 	margin: 0px 25px;
 }
+
+/* ---------- Live screen ---------- */
+
+.notice {
+	background-color: #FFF4E0;
+	border: 1px solid #E0B060;
+	border-radius: 10px;
+	padding: 10px 16px;
+	margin-bottom: 15px;
+}
+
+.livetag {
+	float: right;
+	color: #4F8A8F;
+	font-weight: bold;
+	font-size: 14px;
+}
+
+.waiting {
+	color: grey;
+	text-align: center;
+	padding: 60px 0px;
+}
+
+.controls {
+	white-space: nowrap;            /* not in slides: keeps the four controls on one line */
+}
+
+.controls .button,
+.controls select,
+.pill {
+	margin-right: 6px;
+	font-size: 14px;
+}
+
+.controls select {
+	background-color: #6A9FA3;
+	color: white;
+	border: none;
+	border-radius: 20px;
+	padding: 9px 10px;
+	font-weight: bold;
+}
+
+.pill {
+	display: inline-block;
+	background-color: #6A9FA3;
+	color: white;
+	border-radius: 20px;
+	padding: 9px 12px;
+}
+
+.controls .button {
+	border-radius: 20px;
+	padding: 7px 12px;
+}
+
+.pill.light {
+	background-color: #A9CACC;
+	margin-bottom: 15px;
+}
