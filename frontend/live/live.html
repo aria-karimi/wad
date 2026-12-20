@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+	<title>When Attention Drops - Live Lecture</title>
+	<link rel="stylesheet" type="text/css" href="../style.css">
+</head>
+
+<body>
+	<div class="page">
+	<h1>Live Lecture Results</h1>
+
+	<!-- Layout only for now: live analysis from the microphone is not connected yet -->
+	<p class="notice">Live analysis is not connected yet. This screen shows the layout of the live lecture view.</p>
+
+	<table class="outer">
+		<tr>
+			<!-- LEFT COLUMN -->
+			<td class="left">
+
+				<!-- Card 1: Predicted Attention -->
+				<div class="card">
+					<span class="livetag">&#9679; Live</span>   <!--html entities for some symbols-->
+					<h2 class="cardtitle">Predicted Attention</h2>
+					<p class="small">Illustrative preview</p>
+					<canvas id="attentionChart" style="display: none;"></canvas>
+					<p class="waiting" id="attentionWaiting">The graph appears here once a live lecture starts.</p>
+				</div>
+
+				<!-- Card 2: Delivery and Content -->
+				<div class="card">
+					<table class="inner">
+						<tr>
+							<td class="featurelist">
+								<h2>Delivery and Content</h2>
+								<!-- will be filled with the features that arrive during the lecture -->
+								<div id="featureList"></div>
+							</td>
+							<td class="graphcell">
+								<span class="livetag">&#9679; Live</span>
+								<h2 class="cardtitle" id="featureTitle">Features</h2>
+								<p class="small">Illustrative preview</p>
+								<canvas id="featureChart" style="display: none;"></canvas>
+								<p class="waiting" id="featureWaiting">Feature graphs appear here during the lecture.</p>
+							</td>
+						</tr>
+					</table>
+				</div>
+
+				<!-- Card 3: Recording controls -->
+				<div class="card controls">
+					<select id="microphoneSelect" disabled>
+						<option>&#127908; Choose Microphone</option>
+					</select>
+					<button class="button" id="recordButton" disabled>&#9679; Start Recording</button>
+					<span class="pill">Elapsed time: <span id="elapsedTime">00:00</span></span>
+					<span class="pill">Speaking rate: <span id="speakingRate">&#8211;</span> words/min</span>
+				</div>
+
+				<a class="back" href="../home.html">Back</a>
+			</td>
+
+			<!-- RIGHT COLUMN -->
+			<td class="right">
+				<div class="card">
+					<h2>In this audio</h2>
+					<div class="card" id="transcript">
+						<span class="pill light">Live Transcript</span>
+						<p class="waiting">The transcript is written here as the lecture goes on.</p>
+					</div>
+				</div>
+			</td>
+		</tr>
+	</table>
+	</div>
+
+	<div class="footer"></div>
+</body>
+
+</html>

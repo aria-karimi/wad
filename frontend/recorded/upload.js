@@ -5,7 +5,6 @@ const fileInput = document.getElementById("fileInput");
 const dropzone = document.getElementById("dropzone");
 
 //using button to upload a file
-
 function chooseFile() {
   fileInput.click();            // opens the normal "Open file" window
 }

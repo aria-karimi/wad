@@ -62,12 +62,12 @@ function drawAttention(data) {
 
   if (attentionChart === null) {
     attentionChart = new Chart(document.getElementById("attentionChart"), {
-      type: "line",
+      type: "line",   //specifies the type of a chart  
       data: {
-        labels: labels,
-        datasets: [{ label: "Predicted attention", data: levels }]
+        labels: labels,  //x val
+        datasets: [{ label: "Predicted attention", data: levels }]  //y val is data
       },
-      options: {
+      options: {  //settings kind of  
         scales: { y: { min: 0, max: 1 } }
       }
     });
