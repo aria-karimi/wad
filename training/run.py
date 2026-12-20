@@ -11,7 +11,7 @@ import pandas as pd
 
 from aggregation.try_aggregation import fakeLectureTable
 from prediction.predictor import AttentionPredictor
-from training.train import trainModel
+from training.kmeans.train import trainModel
 
 TRAINING_FOLDER = Path(__file__).parent                                 # wad/training
 MODEL_PATH = TRAINING_FOLDER.parent / "prediction" / "model.joblib"     # where the pipeline loads it

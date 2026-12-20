@@ -1,0 +1,7 @@
+# Settings for making the training data (make_prompt_times, labels, make_training_data).
+# Paths can be absolute, or relative to the repo root. Command-line options override these.
+
+[trainingData]
+recordingsDir = "dataCollection/recordings"   # one folder per session: session.json, reports.csv, audio
+outputDir = "training/training_data"          # one features CSV per session
+minWindowSec = 10.0                            # a prompt starts a new window only this many seconds after the last boundary
