@@ -162,7 +162,7 @@ class TopicSegmenter:
             (rightIDs, leftIDs) if self.rightContextFirst
             else (leftIDs, rightIDs)
         )
-        inputIDs = self.tokenizer.build_inputs_with_special_tokens(first, second)
+        inputIDs = ([self.tokenizer.cls_token_id] + first + [self.tokenizer.sep_token_id]+ second + [self.tokenizer.sep_token_id])
         return {"input_ids": inputIDs, "attention_mask": [1] * len(inputIDs)}
 
     def _confirmBoundaries(self, final: bool):
