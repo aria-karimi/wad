@@ -72,7 +72,7 @@ class AudioInput:
 
     def nextWindow(self) -> AudioWindow | None:
         if self._file is None:
-            raise RuntimeError("Önce open(filePath) ile ses dosyasını açmalısın.")
+            raise RuntimeError("Call open(filePath) before reading an audio window.")
 
         # Calculate the total sample count at the configured target sample rate.
         totalSamples = round(self._file.frames * self.sampleRate / self._file.samplerate)

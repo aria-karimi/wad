@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+
+<html>
+<head>
+    <title>When Attention Drops - Upload Recorded Lecture</title>
+    <link rel="stylesheet" type="text/css" href="../style.css">   <!-- ../ is for going up by one folder since upload is in foretend/recorded and style.css is in frontend -->
+</head>
+
+<body>
+    <div class="page">    <!-- for space from the screen edges -->
+        <div class="uploadbox">
+            <h1>Upload a Lecture</h1>
+            <p>Choose a recorded lecture audio file to analyze</p>
+
+            <div class="dropzone" id="dropzone">
+
+               <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">   <!-- drawing dashed lines and arrow logo from scratch -->
+					<path d="M12 15 V3 M7 8 L12 3 L17 8"/>
+					<path d="M4 14 V19 a2 2 0 0 0 2 2 H18 a2 2 0 0 0 2 -2 V14"/>
+				</svg>
+            <p>Drag and drop your audio file here</p>
+            <button class="button" onclick="chooseFile()">Choose a file</button>   <!-- chooseFile func that is in upload.js -->
+            <input type="file" id="fileInput" accept=".wav, .mp3, .flac, .ogg" style="display: none;">  <!-- built in element -->
+            </div>
+
+            <div class="filerow" id="fileRow" style="display:none">
+
+                <svg width="34" height="40" viewBox="0 0 20 24" fill="none" stroke="black" stroke-width="1.8" stroke-linejoin="round">
+					<path d="M3 1 H13 L19 7 V23 H3 Z"/>
+					<path d="M13 1 V7 H19"/>
+					<path d="M7 13 H9 L12 10 V20 L9 17 H7 Z" fill="black"/>
+				</svg>
+
+                <span id="fileName"></span>   <!-- span is the same as div just everything in one line -->
+                <span class="filestatus">
+                    <span id="fileStatus">Ready to analyze</span>   <!-- will be changed from upload.js when the file is being uploaded and when it is done -->
+                    <button class="remove" id="removeButton" onclick="removeFile()" title="Remove">&#10005;</button>   <!-- &#10005; is the X symbol in unicode -->
+                </span>
+                <div class="progressbar" id="progressBar" style="display: none;">
+                    <div class="progressfill" id="progressFill"></div>  <!-- progress bar shows 0 rn, later js will fill it from 0 to 100% when the file is being uploaded -->
+                </div>
+            </div>
+
+            <p class="message" id="message"></p>   <!-- line for possible error messages -->
+
+            <div class="buttons">
+                <a class="button outline" href="../home.html">Back</a>
+                <button class="button" id="analyzeButton" onclick="startAnalysis()" disabled>Analyze Lecture</button>   <!--startAnalysis func is in upload.js -->
+            </div>
+
+        </div>
+    </div>    
+
+    <div class="footer"></div>
+    <script src="upload.js"></script>
+
+</body>
+
+</html>

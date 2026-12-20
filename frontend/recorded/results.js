@@ -16,6 +16,12 @@ function loadResults() {
       return response.json();
     })
     .then(data => {
+      if (data.lectureID === null) {
+        // nothing analyzed yet (for example, the page was opened before any upload)
+        document.getElementById("filename").innerHTML =
+          'No lecture has been analyzed yet. <a href="upload.html">Upload a lecture</a> first.';
+        return;
+      }
       showResults(data);
       if (!data.finished) {
         setTimeout(loadResults, REFRESH_MS);   // live lecture: ask again later
