@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+	<title>When Attention Drops - Recorded Lecture Results</title>
+	<link rel="stylesheet" type="text/css" href="../style.css">
+</head>
+
+<body>
+	<div class="page">
+	<h1>Recorded Lecture Results</h1>
+	<p id="filename"></p>
+
+	<!-- The grey outer box. The table splits it into a left and a right column. -->
+	<table class="outer">
+		<tr>
+			<!-- LEFT COLUMN -->
+			<td class="left">
+
+				<!-- Card 1: Predicted Attention -->
+				<div class="card">
+					<h2 class="cardtitle">Predicted Attention</h2>
+					<p class="small">Illustrative preview</p>
+					<canvas id="attentionChart"></canvas>
+				</div>
+
+				<!-- Card 2: Delivery and Content -->
+				<div class="card">
+					<table class="inner">
+						<tr>
+							<td class="featurelist">
+								<h2>Delivery and Content</h2>
+								<!-- filled by features.js with every feature that arrives in the data -->
+								<div id="featureList"></div>
+							</td>
+							<td class="graphcell">
+								<h2 class="cardtitle" id="featureTitle"></h2>
+								<p class="small">Illustrative preview</p>
+								<canvas id="featureChart"></canvas>
+										</td>
+						</tr>
+					</table>
+				</div>
+
+				<!-- Card 3: Audio player (recorded lectures only; hidden for live lectures) -->
+				<div class="card" id="audioCard">
+					<audio id="audioPlayer" controls preload="metadata"></audio>
+				</div>
+
+				<a class="back" href="../home.html">Back</a>
+			</td>
+
+			<!-- RIGHT COLUMN -->
+			<td class="right">
+				<div class="card">
+					<h2>Lecture Transcript</h2>
+					<div class="card" id="transcript"></div>
+				</div>
+			</td>
+		</tr>
+	</table>
+	</div>
+
+	<div class="footer"></div>
+
+	<script src="../chart.js"></script>   <!-- js library for charts (saved in frontend, so no internet needed) -->
+	<script src="../chartjs_zoom.js"></script>   <!-- add-on for Chart.js: zoom and move the graphs -->
+	<script src="results.js"></script>
+	<script src="features.js"></script>
+</body>
+
+</html>

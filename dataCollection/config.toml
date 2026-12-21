@@ -1,0 +1,38 @@
+[server]
+host = "127.0.0.1"
+port = 8000
+publicUrl = "https://wad.ariakarimi.dev"
+
+[storage]
+recordingsPath = "/var/lib/wad/recordings"
+observersPath = "/var/lib/wad/observers.json"
+adminsPath = "/var/lib/wad/admins.json"
+retentionHours = 24
+
+[admin]
+loginHours = 12
+
+[connection]
+heartbeatIntervalSec = 10
+reconnectIntervalSec = 2
+
+[synchronization]
+samples = 10
+intervalSec = 60
+
+[recording]
+format = "pcm"
+audioBitrate = 128000
+chunkIntervalSec = 5
+expectedDurationMin = 60
+uploadBlockBytes = 1048576
+
+[selfCaught]
+minimumIntervalSec = 10
+
+[prompted]
+minimumIntervalSec = 30
+participantsPerPrompt = 1
+averagePromptIntervalSec = 10
+responseTimeoutSec = 10
+vibrateOnPrompt = true

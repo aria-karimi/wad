@@ -1,0 +1,8 @@
+[paths]
+recordings = "dataCollection/recordings"
+output = "outputs/analysis"
+
+[analysis]
+windowDurationSec = 20             # Length of each audio window in seconds
+maxTimingUncertaintyMs = 1000        # Ignore less precise reports when assigning ratings
+ratingAggregation = "arithmeticMean" # "arithmeticMean", "geometricMean" or "median"

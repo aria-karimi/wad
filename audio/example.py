@@ -32,7 +32,7 @@ if __name__ == "__main__":
         window = audioInput.nextWindow()
         while window is not None:
             # Display the window timestamps, then the three measurements extracted from that window.
-            print(f"Pencere {window.index}: {window.startSec:.2f}–{window.endSec:.2f} saniye")
+            print(f"Window {window.index}: {window.startSec:.2f}–{window.endSec:.2f} seconds")
             print(analyzer.extractFeatures(window))
             window = audioInput.nextWindow()
     finally:

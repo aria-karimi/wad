@@ -1,0 +1,58 @@
+# Settings for the LSTM attention model (python -m training.lstm.train).
+# Paths can be absolute, or relative to the repo root.
+# Change windowDurationSec only together with a dataset prepared for that duration:
+# one training run never mixes window durations (this is checked).
+
+[data]
+windowDurationSec = 20.0                    # every window must be this long, except a shorter final one
+windowOverlapSec = 0.0                      # windows follow each other without overlap (only 0 is supported)
+durationToleranceSec = 0.01                 # allowed difference between a window's length and windowDurationSec
+preparedDir = "outputs/analysis/{windowDurationSec:g}s/prepared"   # default --data (windows.csv, reports.csv, summary.csv)
+ratingLevels = [0.0, 0.25, 0.5, 0.75, 1.0]  # the five possible ratings, in class order
+
+# Model inputs, in this order. elapsedLectureTime is the window's startSec when the dataset has no such column.
+featureColumns = [
+    "averagePauseDuration",
+    "averageSentenceLength",
+    "fillerTokenCount",
+    "formant1Mean",
+    "formant2Mean",
+    "formant3Mean",
+    "hnrMean",
+    "jitterVariation",
+    "lexicalDensity",
+    "lexicalNovelty",
+    "loudnessVariation",
+    "nonSpeechFraction",
+    "pauseCount",
+    "pitchVariation",
+    "questionCount",
+    "semanticShift",
+    "speakingPace",
+    "elapsedLectureTime",
+]
+perMinuteColumns = ["pauseCount", "fillerTokenCount", "questionCount"]   # counts turned into per-minute rates
+timeOnlyColumns = ["elapsedLectureTime"]   # input of the time-only baseline (no missingness indicator)
+
+[model]
+hiddenSize = 64
+numLayers = 16
+dropout = 0.0
+bidirectional = false       # must stay false: predictions may only use the current and earlier windows
+numClasses = 5
+
+[training]
+optimizer = "Adam"
+learningRate = 0.001
+weightDecay = 0.0001
+epochs = 2000
+batchSize = "lecture"                   # one complete lecture per forward pass
+gradientAccumulation = "allLectures"    # one optimizer step per epoch, after all training lectures
+sequenceLength = "lecture"              # backpropagation through the complete lecture
+gradientClipNorm = 1.0
+seed = 0
+device = "auto"                         # "auto", "cpu" or "cuda"
+
+[evaluation]
+probabilityFloor = 1e-6     # constant baseline: classes never seen in training get this before renormalizing
+outputDir = "training/lstm/output/{windowDurationSec:g}s"   # results and the final model (not in git)

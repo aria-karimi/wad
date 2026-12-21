@@ -1,0 +1,5 @@
+fastapi
+uvicorn[standard]
+qrcode
+argon2-cffi
+zipstream-ng
