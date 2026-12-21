@@ -20,6 +20,8 @@ Run from the repo root:
     python -m training.random_forest.train            # test + save, the demo model stays as it is
     python -m training.random_forest.train --use      # test + save + make it the demo model
     python -m training.random_forest.train --data training/training_data/prompted
+    python -m training.random_forest.train --hold-out <sessionId> --use
+        # train without that lecture, so it can be tried in the GUI as an unseen lecture
 """
 
 import argparse
@@ -132,10 +134,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, default=OUTPUT_DIR, help="folder with the feature CSVs")
     parser.add_argument("--use", action="store_true", help="also make this the demo model (prediction/model.joblib)")
+    parser.add_argument("--hold-out", nargs="+", default=[], metavar="SESSION_ID",
+                        help="lectures to leave out completely (not trained on, not tested on)")
     args = parser.parse_args()
 
     # 1. data
     table = loadTrainingData(args.data)
+    if args.hold_out:
+        unknown = set(args.hold_out) - set(table["lectureID"])
+        if unknown:
+            raise SystemExit(f"Unknown lecture(s) for --hold-out: {', '.join(sorted(unknown))}")
+        table = table[~table["lectureID"].isin(args.hold_out)].reset_index(drop=True)
+        print(f"Held out (not used at all): {', '.join(args.hold_out)}")
     print(f"{len(table)} labeled windows from {table['lectureID'].nunique()} lectures")
     print("labels:", {LEVELS[k]: int(v) for k, v in table["classNumber"].value_counts().sort_index().items()}, "\n")
 
