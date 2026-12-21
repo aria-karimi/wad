@@ -103,6 +103,9 @@ function showFeature(name) {
     data: {
       labels: times,
       datasets: [{ label: featureTitle(name), data: values }]
-    }
+    },
+    // same zoom and tidy time axis as the attention graph (results.js);
+    // clicking a point jumps the audio to that moment
+    options: timeChartOptions(i => seekTo(windowStart(featureData[i].windowIndex, audioWindows)))
   });
 }
