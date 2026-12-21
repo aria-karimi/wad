@@ -94,3 +94,6 @@ dataCollection/observers.json
 dataCollection/observers.*.tmp
 dataCollection/recordings/*
 !dataCollection/recordings/.gitkeep
+
+# Ignore short recordings that are not used for training or testing
+dataCollection/short_recordings/

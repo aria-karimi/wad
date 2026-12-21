@@ -6,7 +6,7 @@
 # and Parselmouth (sample rate conversion).
 sampleRate = 16000       # Target audio sampling rate in Hz. Keep 16000 for Whisper integration.
 mode = "default"        # "default": fixed windows; "promtedTimes": durations from the matching TXT file.
-windowDurationSec = 10.0 # Used in default mode; the final window may be shorter.
+windowDurationSec = 30.0 # Used in default mode; the final window may be shorter.
 # In promtedTimes mode, lecture.wav reads lecture.txt: one duration in seconds per line.
 # Audio remaining after the TXT durations becomes one final window.
 
