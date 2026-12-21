@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from api.analysis import analyzeLecture
+from api.analysis import getStatus, startInBackground
 from api.results_api import results
 
 app = FastAPI()
@@ -41,14 +41,17 @@ async def upload(request: Request, filename: str):
 
 @app.post("/api/analyze")
 def analyze(filename: str):
-    # runs the whole pipeline on the uploaded file; answers only when it is finished
+    # starts the analysis in the background and answers right away
     savedPath = UPLOAD_FOLDER / Path(filename).name
-    try:
-        analyzeLecture(savedPath, Path(filename).stem)
-    except Exception as error:
-        print(f"Analysis failed: {error}", flush=True)
-        raise HTTPException(status_code=500, detail=f"The analysis failed: {error}")
-    return {"finished": True}
+    if not startInBackground(savedPath, Path(filename).stem):
+        raise HTTPException(status_code=409, detail="Another lecture is being analyzed. Please wait until it finishes.")
+    return {"started": True}
+
+
+@app.get("/api/status")
+def status():
+    # how far the analysis is: state (running, done, failed) and percent
+    return getStatus()
 
 
 @app.get("/")

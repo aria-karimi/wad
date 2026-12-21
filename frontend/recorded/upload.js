@@ -73,8 +73,8 @@ function startAnalysis() {
       if (!answer.ok) {
         throw new Error(answer.data.detail || "The upload failed.");
       }
-      // 2. ask the server to analyze it; this answer only comes when the analysis is finished
-      setStatus("Analyzing... this can take a few minutes", 50);
+      // 2. ask the server to start the analysis; it answers right away
+      setStatus("Analyzing... 0%", 0);
       return fetch("/api/analyze?filename=" + encodeURIComponent(selectedFile.name), { method: "POST" });
     })
     .then(response => response.json().then(data => ({ ok: response.ok, data: data })))
@@ -82,14 +82,34 @@ function startAnalysis() {
       if (!answer.ok) {
         throw new Error(answer.data.detail || "The analysis failed.");
       }
-      // 3. done: show the results
-      window.location.href = "recorded.html";
+      // 3. ask every second how far it is
+      checkProgress();
     })
     .catch(error => {
       setBusy(false);
       setStatus("Ready to analyze", 0);
       showMessage(error.message);
     });
+}
+
+
+// asks the server how far the analysis is, updates the bar, and asks again a second later
+function checkProgress() {
+  fetch("/api/status")
+    .then(response => response.json())
+    .then(status => {
+      if (status.state === "done") {
+        window.location.href = "recorded.html";     // finished: show the results
+      } else if (status.state === "failed") {
+        setBusy(false);
+        setStatus("Ready to analyze", 0);
+        showMessage("The analysis failed: " + status.error);
+      } else {
+        setStatus("Analyzing... " + status.percent + "%", status.percent);
+        setTimeout(checkProgress, 1000);
+      }
+    })
+    .catch(() => setTimeout(checkProgress, 1000));  // server busy for a moment: try again
 }
 
 
