@@ -1,6 +1,8 @@
 # File reading and numerical arrays for AudioInput.
 numpy
 soundfile
+# Real-time microphone capture for LiveAudioInput.
+sounddevice
 # Sample rate conversion, pitch measurement, and intensity measurement.
 praat-parselmouth
 # Pretrained speech detection model; also installs the PyTorch dependency.

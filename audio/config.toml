@@ -1,4 +1,4 @@
-# Configuration for recorded-audio windowing and acoustic analysis.
+# Configuration for recorded and live audio windowing and acoustic analysis.
 # All settings are required. Save this file and restart the program after editing.
 
 [audioInput]
@@ -6,7 +6,9 @@
 # and Parselmouth (sample rate conversion).
 sampleRate = 16000       # Target audio sampling rate in Hz. Keep 16000 for Whisper integration.
 mode = "default"        # "default": fixed windows; "promtedTimes": durations from the matching TXT file.
-windowDurationSec = 10.0 # Used in default mode; the final window may be shorter.
+windowDurationSec = 10.0 # Fixed window duration for recordings in default mode and live input.
+liveInputLatencySec = 0.5    # Requested device buffering in seconds to tolerate brief capture delays.
+liveBufferDurationSec = 30.0 # Maximum extra microphone audio queued while analysis is busy.
 # In promtedTimes mode, lecture.wav reads lecture.txt: one duration in seconds per line.
 # Audio remaining after the TXT durations becomes one final window.
 
