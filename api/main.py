@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.analysis import getStatus, startInBackground
+from api.live_analysis import getLiveStatus, listMicrophones, startLive, stopLive
 from api.results_api import results
 
 app = FastAPI()
@@ -43,6 +44,8 @@ async def upload(request: Request, filename: str):
 def analyze(filename: str):
     # starts the analysis in the background and answers right away
     savedPath = UPLOAD_FOLDER / Path(filename).name
+    if getLiveStatus()["state"] in ("starting", "running", "stopping"):
+        raise HTTPException(status_code=409, detail="A live lecture is running. Please stop it first.")
     if not startInBackground(savedPath, Path(filename).stem):
         raise HTTPException(status_code=409, detail="Another lecture is being analyzed. Please wait until it finishes.")
     return {"started": True}
@@ -52,6 +55,36 @@ def analyze(filename: str):
 def status():
     # how far the analysis is: state (running, done, failed) and percent
     return getStatus()
+
+
+# ---------- Live lecture from the microphone ----------
+
+@app.get("/api/microphones")
+def microphones():
+    # the microphones for the "Choose Microphone" list
+    return listMicrophones()
+
+
+@app.post("/api/live/start")
+def liveStart(device: int | None = None):
+    # starts recording and analyzing in the background (device: id from /api/microphones)
+    if getStatus()["state"] == "running":
+        raise HTTPException(status_code=409, detail="A recorded lecture is being analyzed. Please wait until it finishes.")
+    if not startLive(device):
+        raise HTTPException(status_code=409, detail="A live lecture is already running.")
+    return {"started": True}
+
+
+@app.post("/api/live/stop")
+def liveStop():
+    # stops the microphone; the audio captured so far is still analyzed
+    return {"stopped": stopLive()}
+
+
+@app.get("/api/live/status")
+def liveStatus():
+    # state (starting, running, stopping, done, failed), error and elapsed seconds
+    return getLiveStatus()
 
 
 @app.get("/")

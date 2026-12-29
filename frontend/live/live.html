@@ -10,8 +10,8 @@
 	<div class="page">
 	<h1>Live Lecture Results</h1>
 
-	<!-- Layout only for now: live analysis from the microphone is not connected yet -->
-	<p class="notice">Live analysis is not connected yet. This screen shows the layout of the live lecture view.</p>
+	<!-- messages from live.js (loading, finished, errors); hidden when there is nothing to say -->
+	<p class="notice" id="liveMessage" style="display: none;"></p>
 
 	<table class="outer">
 		<tr>
@@ -66,7 +66,7 @@
 					<h2>In this audio</h2>
 					<div class="card" id="transcript">
 						<span class="pill light">Live Transcript</span>
-						<p class="waiting">The transcript is written here as the lecture goes on.</p>
+						<p class="waiting" id="transcriptWaiting">The transcript is written here as the lecture goes on.</p>
 					</div>
 				</div>
 			</td>
@@ -75,6 +75,13 @@
 	</div>
 
 	<div class="footer"></div>
+
+	<script src="../chart.js"></script>   <!-- js library for charts (saved in frontend, so no internet needed) -->
+	<script src="../chartjs_zoom.js"></script>   <!-- add-on for Chart.js: zoom and move the graphs -->
+	<script>window.LIVE_PAGE = true;</script>   <!-- before results.js, so it doesn't load results by itself -->
+	<script src="../recorded/results.js"></script>   <!-- same graph and transcript code as the recorded page -->
+	<script src="../recorded/features.js"></script>
+	<script src="live.js"></script>
 </body>
 
 </html>

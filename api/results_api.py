@@ -31,6 +31,7 @@ class ResultsAPI:
             self.features = []
             self.boundaries = []
             self.aggregator = None  # FeatureAggregator: holds the features and topic boundaries
+            self.featureTable = None   # live lecture: a copy of the aggregator's table, given after every window
             self.windowTimes = windowTimes or []
             self.audioPath = None   # audio file of a recorded lecture (None for live lectures)
 
@@ -64,6 +65,27 @@ class ResultsAPI:
         with self._lock:
             self.predictions.extend(predictions)
 
+    # ---------- Live lectures: the newest copy replaces the old one after every window ----------
+    def addWindow(self, windowTime):
+        """Add one finished audio window: {"windowIndex": ..., "startSec": ..., "endSec": ...}."""
+        with self._lock:
+            self.windowTimes.append(windowTime)
+
+    def setFeatureTable(self, table):
+        """Give a copy of the aggregator's feature table (pandas DataFrame)."""
+        with self._lock:
+            self.featureTable = table
+
+    def setTopicBoundaries(self, boundaries):
+        """Replace the topic boundaries (topic segmentation sends the whole list every time)."""
+        with self._lock:
+            self.boundaries = list(boundaries)
+
+    def setPredictions(self, predictions):
+        """Replace the predictions: earlier windows can change when more context arrives."""
+        with self._lock:
+            self.predictions = list(predictions)
+
     def endLecture(self):
         """Mark the lecture as finished (no more results will come)."""
         with self._lock:
@@ -76,7 +98,9 @@ class ResultsAPI:
             features = [_toJSON(w) for w in self.features]
             boundaries = [_toJSON(b) for b in self.boundaries]
 
-            if self.aggregator is not None:
+            if self.featureTable is not None:
+                features = _tableToJSON(self.featureTable)
+            elif self.aggregator is not None:
                 features = _featureTableToJSON(self.aggregator)
                 boundaries = [
                     _toJSON(b) for b in self.aggregator.topicBoundaries
@@ -86,7 +110,7 @@ class ResultsAPI:
                 "lectureID": self.lectureID,
                 "finished": self.finished,
                 "hasAudio": self.audioPath is not None,
-                "windows": self.windowTimes,
+                "windows": list(self.windowTimes),
                 "transcript": [_toJSON(s) for s in self.transcript],
                 "features": features,
                 "topicBoundaries": boundaries,
@@ -120,7 +144,11 @@ def _featureTableToJSON(aggregator):
         table = aggregator.getFeatures()
     except ValueError:          # AggregationError: no features received yet
         return []
+    return _tableToJSON(table)
 
+
+def _tableToJSON(table):
+    """One row per window -> [{"lectureID": ..., "windowIndex": ..., "features": {...}}, ...]"""
     featureNames = [c for c in table.columns if c not in ("lectureID", "windowIndex")]
     windows = []
     for _, row in table.iterrows():
