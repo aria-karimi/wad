@@ -3,6 +3,7 @@ Detect topic changes between completed lecture sentences using a
 pretrained cross-segment DistilBERT model.
 """
 from bisect import bisect_right
+from dataclasses import replace
 from math import isfinite
 from pathlib import Path
 import tomllib
@@ -81,7 +82,10 @@ class TopicSegmenter:
         ):
             raise ValueError("Invalid sentence timestamps.")
         if self.sentences and sentence.startSec < self.sentences[-1].startSec:
-            raise ValueError("Sentences must arrive in chronological order.")
+            # Whisper sometimes gives a sentence that starts slightly before the previous one.
+            # Keep the order by moving its start to the previous sentence's start (on a copy).
+            start = self.sentences[-1].startSec
+            sentence = replace(sentence, startSec=start, endSec=max(sentence.endSec, start))
         self.lectureID = sentence.lectureID
         self.sentences.append(sentence)
 
