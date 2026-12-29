@@ -236,7 +236,7 @@ function setupAudio(data) {
 
 function seekTo(timeSec) {
   const player = document.getElementById("audioPlayer");
-  if (!player.getAttribute("src")) {
+  if (player === null || !player.getAttribute("src")) {
     return;                         // no audio (live lecture)
   }
   player.currentTime = timeSec;
@@ -244,4 +244,7 @@ function seekTo(timeSec) {
 }
 
 
-loadResults();
+// the live page (live.js) asks for the results itself, only after Start Recording
+if (!window.LIVE_PAGE) {
+  loadResults();
+}
